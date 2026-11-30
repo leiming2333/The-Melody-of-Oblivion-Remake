@@ -15,6 +15,9 @@ function installUiBoundaries(context) {
   context.launcherSettingsLoadingPromise ??= undefined;
   context.localProfiles ??= [];
   context.remoteVersions ??= [];
+  context.filteredVersions ??= [];
+  context.versionSearch ??= { value: '' };
+  context.versionTypeFilter ??= { value: 'all' };
   context.loaderVersions ??= [];
   context.localProfilesLoadToken ??= 0;
   context.loaderLoadToken ??= 0;
@@ -727,6 +730,7 @@ function catalogFixture() {
   const gameSelect = select();
   gameSelect.append({ children: [], selected: true, value: '1.21.1' });
   const context = {
+    crypto: { randomUUID: () => 'test-task' },
     document: { createElement: () => ({ children: [], append(child) { this.children.push(child); } }) },
     localProfiles: [{ profileId: '1.21.1', type: 'release', valid: true, complete: true, loaderType: 'vanilla' }],
     localProfilesLoadToken: 0, localProfilesLoadingPromise: undefined,
@@ -740,7 +744,7 @@ function catalogFixture() {
     versionDownloadActive: false, fabricApiConfirmationActive: false, fabricApiConfirmationToken: 0,
     versionDeleteActive: false, versionVerifyActive: false,
     launchRequestActive: false, lastDownloadFailed: false,
-    downloadVersionButton: {}, deleteVersionButton: {}, clearVersionSelectionButton: {},
+    downloadVersionButton: {}, useVersionButton: {}, deleteVersionButton: {}, clearVersionSelectionButton: {},
     gameStatus: {}, statusBadge: {}, versionDialog: { close() {} }, versionCloseButtons: [], deleted: [],
     versionTypeName: (type) => type, rememberSelectedGame() {}, updateLaunchButtonState() {},
     refreshJavaReadiness() {},
@@ -776,9 +780,10 @@ test('the first offline catalog load initializes use and delete for local vanill
     assert.match(context.versionEmpty.textContent, /在线版本加载失败.*offline/);
     assert.equal(context.downloadVersionButton.disabled, false, type);
     assert.equal(context.deleteVersionButton.disabled, false, type);
-    assert.equal(context.downloadVersionButton.textContent, '使用此版本');
+    assert.equal(context.downloadVersionButton.textContent, '重新安装');
     const selected = context.selectedLoaderVersion();
-    await context.installSelectedVersion();
+    assert.equal(context.useVersionButton.hidden, false);
+    context.useSelectedInstalledVersion();
     assert.equal(context.versionSelect.value, selected.profileId);
     assert.equal(context.statusBadge.textContent, 'SELECTED');
     const profileId = selected.profileId;
@@ -806,7 +811,7 @@ test('local loader actions survive a failed loader request and merge without dup
   assert.equal(context.downloadVersionButton.disabled, false);
   assert.equal(context.deleteVersionButton.disabled, false);
   context.minecraft.listLoaders = async () => ({ versions: [
-    { version: '0.16.10', profileId, installed: true },
+    { version: '0.16.10', installed: false },
     { version: '0.16.11', installed: false }
   ] });
   await context.loadLoaderCatalog(true);
@@ -835,7 +840,7 @@ test('a pending local scan cannot delay the online catalog and a pending catalog
   assert.equal(local.versionCatalogLoading, true);
   assert.equal(local.versionCatalog.disabled, false);
   assert.equal(local.downloadVersionButton.disabled, false);
-  assert.equal(local.downloadVersionButton.textContent, '使用此版本');
+  assert.equal(local.downloadVersionButton.textContent, '重新安装');
   finish({ versions: [] });
   await pending;
 });
@@ -933,7 +938,7 @@ async function installationFixture(loaderType = 'fabric') {
     updateDownloadProgress() {}, showProblem: (...args) => problems.push(args)
   });
   for (const name of ['homeStatus', 'cancelDownloadButton', 'downloadStatus', 'downloadMessage',
-    'downloadStage', 'downloadPercent', 'homeCancelDownloadButton', 'taskButton']) context[name] = {};
+    'downloadStage', 'downloadPercent']) context[name] = {};
   context.downloadProgress = { hasAttribute: () => true };
   context.minecraft.installLoader = async (request) => {
     installed.push(request);
@@ -941,6 +946,62 @@ async function installationFixture(loaderType = 'fabric') {
   };
   return { context, installed, confirmations, problems };
 }
+
+test('a locally installed version missing from the online catalog can be selected and reinstalled', async () => {
+  for (const loaderType of ['vanilla', 'forge']) {
+    const { context, installed, problems } = await installationFixture(loaderType);
+    const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
+    const profileId = loaderType === 'vanilla' ? '1.21.1' : '1.21.1-forge-52.1.0';
+    if (loaderType === 'forge') context.localProfiles.push({ profileId, inheritsFrom: '1.21.1',
+      type: 'release', valid: true, complete: true, loaderType });
+    context.minecraft.listVersions = async () => ({ versions: [{ id: '1.21.8', type: 'release' }] });
+    context.minecraft.listLoaders = async () => ({ versions: [] });
+    await context.loadVersionCatalog(true);
+    await context.loadLoaderCatalog();
+    assert.equal(context.versionCatalog.value, '1.21.1');
+    assert.equal(context.selectedLoaderVersion().profileId, profileId);
+    assert.equal(context.downloadVersionButton.textContent, '重新安装');
+    assert.equal(context.useVersionButton.hidden, false);
+
+    let click;
+    context.downloadVersionButton.addEventListener = (_event, handler) => { click = handler; };
+    context.useVersionButton.addEventListener = () => {};
+    vm.runInContext(source.slice(source.indexOf("downloadVersionButton.addEventListener('click'"),
+      source.indexOf("addFabricApiButton.addEventListener('click'")), context);
+    context.minecraft.installLoader = async (request) => {
+      installed.push(request);
+      if (installed.length === 1) throw new Error('temporary failure');
+      return { profileId };
+    };
+    await click();
+    assert.equal(context.downloadVersionButton.textContent, '重试');
+    await problems[0][2].retry();
+    assert.equal(installed.length, 2);
+    assert.ok(installed.every((request) => request.forceReinstall && request.gameVersion === '1.21.1'
+      && request.loaderType === loaderType));
+    assert.equal(installed[0].loaderVersion, loaderType === 'vanilla' ? '1.21.1' : '52.1.0');
+    assert.equal(context.versionSelect.value, profileId);
+
+    const repairs = [];
+    context.minecraft.repairVersion = async (id, options) => {
+      repairs.push({ id, ...options });
+      return { profileId: id };
+    };
+    await click();
+    assert.deepEqual(repairs, [{ id: profileId, taskId: 'test-install-task',
+      expectedGameDirectory: 'C:\\游戏 文件\\.minecraft' }]);
+    assert.equal(installed.length, 2);
+
+    context.localProfiles.find((profile) => profile.profileId === profileId).complete = false;
+    await context.loadVersionCatalog(true);
+    await context.loadLoaderCatalog();
+    assert.equal(context.selectedLoaderVersion().installed, false);
+    assert.equal(context.downloadVersionButton.disabled, false);
+    await click();
+    assert.equal(repairs.length, 2);
+    assert.equal(repairs[1].id, profileId);
+  }
+});
 
 test('new Fabric installation sends the chosen API or an explicit skip in the same bound-directory task', async () => {
   for (const selected of ['api-chosen', null]) {
@@ -986,7 +1047,7 @@ test(`switching versions after a failed ${loaderType} install clears its feedbac
     cancelFabricApiConfirmation() {}, showProblem() {}
   });
   for (const name of ['homeStatus', 'cancelDownloadButton', 'downloadStatus', 'downloadMessage',
-    'downloadStage', 'downloadPercent', 'homeCancelDownloadButton', 'taskButton']) context[name] = {};
+    'downloadStage', 'downloadPercent']) context[name] = {};
   context.downloadProgress = { hasAttribute: () => true };
   const progress = [], installed = [], changes = {};
   context.updateDownloadProgress = (value) => { context.lastDownloadProgress = value; progress.push(value); };
@@ -1162,18 +1223,17 @@ test('API-only choices become invalid when the directory or selected game/profil
   }
 });
 
-test('a background loader installation keeps home task controls visible and its progress survives reopening', async () => {
+test('a background loader installation retains progress when the version dialog reopens', async () => {
   const { context, source } = { ...await installationFixture('forge'), source: fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8') };
   let finish, shown = 0;
   context.minecraft.installLoader = () => new Promise((resolve) => { finish = resolve; });
   context.versionDialog = { open: false, showModal() { this.open = true; shown++; } };
   context.downloadStatus.scrollIntoView = () => {};
-  context.taskButton.addEventListener = () => {};
   vm.runInContext(source.slice(source.indexOf('function openActiveTask()'),
-    source.indexOf("homeCancelDownloadButton.addEventListener('click'")), context);
+    source.indexOf("retryTaskButton.addEventListener('click'")), context);
   const pending = context.installSelectedVersion();
   assert.equal(context.versionDownloadActive, true);
-  assert.equal(context.homeStatus.hidden, false, 'the parent of home task controls must remain visible');
+  assert.equal(context.homeStatus.hidden, false);
   context.openActiveTask();
   assert.equal(shown, 1);
   assert.equal(context.activeTaskId, 'test-install-task');
@@ -1558,9 +1618,27 @@ test('a launch failure caused by a missing Java offers the one-click fix dialog'
   assert.match(toasts.at(-1), /需要 Java 21/);
 });
 
+function loadJavaDownloadState(source, context) {
+  context.javaRequirementRequest ??= 0;
+  context.versionSelect ??= { value: '1.21.1' };
+  context.javaDownloadVersionSelect ??= {};
+  context.javaDownloadStartButton ??= {};
+  context.javaDownloadProgress ??= { removeAttribute() {} };
+  context.javaDownloadPercent ??= {};
+  context.javaDownloadHint ??= {};
+  context.renderProgressBar ??= (_element, received, total) => total > 0 ? Math.round(received * 100 / total) : null;
+  context.gameDirectoryModeSelect ??= {};
+  const saveButton = {};
+  context.settingsDialog ??= { querySelector: () => saveButton };
+  vm.runInContext(source.slice(source.indexOf('async function prepareJavaDownloadSelection('),
+    source.indexOf('async function ensureSettingsOpen()')), context);
+  vm.runInContext(source.slice(source.indexOf('function renderJavaDownloadState()'),
+    source.indexOf("javaDownloadButton.addEventListener('click'")), context);
+}
+
 test('one-click Java fix downloads the runtime and relaunches automatically', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
-  let resolveDownload;
+  let resolveDownload, resolveRequirement, javaProgress, cancelRequests = 0, requirementRequests = 0;
   const launches = [];
   const toasts = [];
   const stored = {};
@@ -1568,10 +1646,15 @@ test('one-click Java fix downloads the runtime and relaunches automatically', as
   const context = {
     minecraft: {
       downloadJava: () => new Promise((resolve) => { resolveDownload = resolve; }),
-      cancelJavaDownload: async () => ({ cancelled: 1 })
+      getJavaRequirement: () => {
+        requirementRequests++;
+        return new Promise((resolve) => { resolveRequirement = resolve; });
+      },
+      cancelJavaDownload: async () => { cancelRequests++; return { cancelled: 1 }; },
+      onJavaDownloadProgress: (listener) => { javaProgress = listener; }
     },
     launchButton: {}, launchLabel: {}, launchHint: {}, gameStatus: {}, statusBadge: {},
-    homeCancelDownloadButton: {},
+    javaDownloadCancelButton: {},
     javaFixActive: false, javaFixMajorVersion: undefined, javaFixTaskId: '',
     javaFixCancelRequested: false, javaDownloadActive: false, launchRequestActive: false,
     versionDownloadActive: false, modpackInstallActive: false, modImportActive: false,
@@ -1591,23 +1674,45 @@ test('one-click Java fix downloads the runtime and relaunches automatically', as
   };
   installUiBoundaries(context);
   vm.createContext(context);
+  loadJavaDownloadState(source, context);
   vm.runInContext(source.slice(
     source.indexOf('async function downloadJavaAndLaunch('),
     source.indexOf('function setLittleSkinLoginBusy(')
   ), context);
+  vm.runInContext(source.slice(source.indexOf('minecraft?.onJavaDownloadProgress?.('),
+    source.indexOf("javaDownloadStartButton.addEventListener('click'")), context);
 
+  const selection = context.prepareJavaDownloadSelection();
   const pending = context.downloadJavaAndLaunch(21);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(context.javaFixActive, true);
   assert.equal(context.launchButton.disabled, true);
   assert.equal(context.launchLabel.textContent, '正在下载 Java');
   assert.equal(context.launchHint.textContent, '正在下载 Java 21');
-  assert.equal(context.homeCancelDownloadButton.hidden, false);
+  assert.equal(context.javaDownloadCancelButton.hidden, false);
+  javaProgress({ taskId: 'old-java-task', receivedBytes: 10, totalBytes: 10, message: 'Old download' });
+  assert.equal(context.javaDownloadPercent.textContent, '—');
+  javaProgress({ taskId: 'fix-task-1', receivedBytes: 50, totalBytes: 100, message: 'Downloading Java' });
+  assert.equal(context.javaDownloadPercent.textContent, '50%');
+  assert.match(context.javaDownloadHint.textContent, /Downloading Java/);
+  await context.prepareJavaDownloadSelection();
+  assert.equal(requirementRequests, 1, 'opening settings during a repair must retain its progress');
+  assert.equal(context.javaDownloadPercent.textContent, '50%');
+  assert.match(context.javaDownloadHint.textContent, /Downloading Java/);
+  javaProgress({ taskId: 'fix-task-1', cancellable: false, message: 'Installing Java' });
+  assert.equal(context.javaDownloadCancelButton.disabled, true);
+  await context.cancelJavaFixDownload();
+  assert.equal(cancelRequests, 0, 'final installation remains non-cancellable');
 
   resolveDownload({ javaPath: 'C:\\jre21\\bin\\java.exe', majorVersion: 21 });
   await pending;
   assert.equal(context.javaFixActive, false);
-  assert.equal(context.homeCancelDownloadButton.hidden, true);
+  assert.equal(context.javaDownloadCancelButton.hidden, true);
+  resolveRequirement({ majorVersion: 17 });
+  await selection;
+  assert.equal(context.javaDownloadVersionSelect.value, '21');
+  assert.equal(context.javaDownloadPercent.textContent, '100%');
+  assert.equal(context.javaDownloadHint.textContent, 'Java 21 已安装');
   assert.equal(context.launchButton.disabled, false);
   assert.equal(stored['java-skip'], '1');
   assert.equal(context.javaEnvironmentKnown, true);
@@ -1616,20 +1721,22 @@ test('one-click Java fix downloads the runtime and relaunches automatically', as
   assert.match(toasts.at(-1), /Java 21 已就绪，正在启动游戏/);
 });
 
-test('a cancelled one-click Java fix keeps the launcher usable without a problem dialog', async () => {
+test('settings can cancel a one-click Java fix and keep the launcher usable without a problem dialog', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
+  let rejectDownload, cancelClick;
   const launches = [];
   const problems = [];
   const toasts = [];
   const context = {
     minecraft: {
-      downloadJava: async () => {
-        throw Object.assign(new Error('下载已取消'), { code: 'TASK_CANCELLED' });
-      },
-      cancelJavaDownload: async () => ({ cancelled: 1 })
+      downloadJava: () => new Promise((_resolve, reject) => { rejectDownload = reject; }),
+      cancelJavaDownload: async () => {
+        rejectDownload(Object.assign(new Error('下载已取消'), { code: 'TASK_CANCELLED' }));
+        return { cancelled: 1 };
+      }
     },
     launchButton: {}, launchLabel: {}, launchHint: {}, gameStatus: {}, statusBadge: {},
-    homeCancelDownloadButton: {},
+    javaDownloadCancelButton: { addEventListener(_event, listener) { cancelClick = listener; } },
     javaFixActive: false, javaFixMajorVersion: undefined, javaFixTaskId: '',
     javaFixCancelRequested: false, javaDownloadActive: false, launchRequestActive: false,
     versionDownloadActive: false, modpackInstallActive: false, modImportActive: false,
@@ -1649,15 +1756,22 @@ test('a cancelled one-click Java fix keeps the launcher usable without a problem
   };
   installUiBoundaries(context);
   vm.createContext(context);
+  loadJavaDownloadState(source, context);
   vm.runInContext(source.slice(
     source.indexOf('async function downloadJavaAndLaunch('),
     source.indexOf('function setLittleSkinLoginBusy(')
   ), context);
+  vm.runInContext(source.slice(source.indexOf("javaDownloadCancelButton.addEventListener('click'"),
+    source.indexOf('let microsoftClientUiModule;')), context);
 
-  await context.downloadJavaAndLaunch(17);
+  const pending = context.downloadJavaAndLaunch(17);
+  assert.equal(context.javaDownloadCancelButton.hidden, false);
+  await cancelClick();
+  await pending;
   assert.deepEqual(launches, []);
   assert.deepEqual(problems, []);
   assert.equal(context.javaFixActive, false);
+  assert.equal(context.javaDownloadCancelButton.hidden, true);
   assert.equal(context.launchButton.disabled, false);
   assert.match(toasts.at(-1), /已取消 Java 下载/);
 });

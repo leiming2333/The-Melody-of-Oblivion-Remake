@@ -374,6 +374,9 @@ function registerMinecraftIpc({
           || directoryKey(request.expectedGameDirectory) !== directoryKey(directory))) {
         throw createTaskError('GAME_DIRECTORY_CHANGED', '游戏目录已改变，请重新选择版本后安装');
       }
+      if (request.forceReinstall === true && gameProcesses.isBusy(directory)) {
+        throw createTaskError('GAME_RUNNING', '请先关闭当前目录中运行的游戏，再重新安装');
+      }
       if (withFabricApi) {
         if (gameProcesses.isBusy(directory)) {
           throw createTaskError('GAME_RUNNING', '请先关闭当前目录中运行的游戏，再安装 Fabric API');
@@ -431,6 +434,10 @@ function registerMinecraftIpc({
       await applyDownloadSettings(task);
       const directory = gameDirectory;
       const downloader = services.downloader;
+      if (options.expectedGameDirectory && (typeof options.expectedGameDirectory !== 'string'
+          || path.relative(directory, options.expectedGameDirectory) !== '')) {
+        throw createTaskError('GAME_DIRECTORY_CHANGED', '游戏目录已改变，请重新选择版本后修复');
+      }
       if (gameProcesses.isBusy(directory)) throw new Error('请先关闭当前目录中运行的游戏，再补全游戏文件');
       const { resolveLaunchTarget } = require('./launch-target');
       const instance = await resolveLaunchTarget(directory, String(targetId ?? ''));

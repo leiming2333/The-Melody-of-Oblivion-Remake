@@ -66,8 +66,6 @@
             <span class="status-light" aria-hidden="true"></span>
             <span id="gameStatus">请选择游戏版本</span>
             <strong id="statusBadge">READY</strong>
-            <button id="taskButton" class="text-button" type="button" hidden>查看任务</button>
-            <button id="homeCancelDownloadButton" class="text-button" type="button" hidden>取消</button>
           </div>
 
           <div class="launch-actions">
@@ -245,11 +243,11 @@
             <div class="version-toolbar">
               <input id="versionSearch" type="search" aria-label="搜索 Minecraft 版本" placeholder="搜索版本，例如 1.21.1" autocomplete="off" />
               <select id="versionTypeFilter" aria-label="版本类型">
-                <option value="release" selected>正式版</option>
+                <option value="release">正式版</option>
                 <option value="snapshot">快照版</option>
                 <option value="installed">已安装</option>
                 <option value="old">远古版本</option>
-                <option value="all">全部版本</option>
+                <option value="all" selected>全部版本</option>
               </select>
             </div>
 
@@ -277,6 +275,7 @@
 
             <div class="version-selection-detail">
               <p id="versionSelectionSummary" class="version-selection-summary" role="status">请选择 Minecraft 版本</p>
+              <button id="useVersionButton" class="secondary-dialog-button" type="button" hidden>使用此版本</button>
               <button id="addFabricApiButton" class="secondary-dialog-button" type="button" hidden>选择 Fabric API</button>
             </div>
 

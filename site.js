@@ -203,7 +203,7 @@ function updateDownloadLink() {
 }
 
 function loadWebsiteAuthorization() {
-  return import("./website-download-auth.mjs?v=20261111-segmented");
+  return import("./website-download-auth.mjs?v=20261130-redownload");
 }
 
 function loadWebsiteDownloader() {

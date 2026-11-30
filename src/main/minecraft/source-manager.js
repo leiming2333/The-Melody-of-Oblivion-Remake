@@ -196,6 +196,7 @@ class MinecraftSourceManager {
     this.downloadPreference = 'auto';
     this.selectionCache = undefined;
     this.downloadSelectionCache = undefined;
+    this.assetSelectionCache = undefined;
     this.manifestCache = undefined;
   }
 
@@ -205,6 +206,7 @@ class MinecraftSourceManager {
       this.downloadPreference = normalized;
       this.selectionCache = undefined;
       this.downloadSelectionCache = undefined;
+      this.assetSelectionCache = undefined;
       this.manifestCache = undefined;
     }
     return normalized;
@@ -407,6 +409,42 @@ class MinecraftSourceManager {
     return this.downloadSelectionCache;
   }
 
+  async selectAssetSource({ hash, force = false, signal } = {}) {
+    throwIfAborted(signal);
+    if (typeof hash !== 'string' || !/^[a-f0-9]{40}$/i.test(hash)) {
+      throw new Error('资源文件哈希格式无效');
+    }
+    if (this.downloadPreference !== 'auto') {
+      return { ...SOURCES[this.downloadPreference], preference: this.downloadPreference, checkedAt: Date.now() };
+    }
+    if (!force && this.assetSelectionCache
+        && Date.now() - this.assetSelectionCache.checkedAt < this.benchmarkCacheDurationMs) {
+      return this.assetSelectionCache;
+    }
+
+    const candidates = Object.values(SOURCES).map(source => ({
+      source, url: resolveSourceUrl(source.id, 'asset', { hash: hash.toLowerCase() })
+    }));
+    const settled = await Promise.allSettled(candidates.map(async candidate => ({
+      ...candidate, benchmark: await this.benchmarkSource(candidate.url, { signal })
+    })));
+    throwIfAborted(signal);
+    const successful = settled.filter(result => result.status === 'fulfilled').map(result => result.value)
+      .sort((left, right) => right.benchmark.bytesPerSecond - left.benchmark.bytesPerSecond);
+    if (successful.length === 0) {
+      const fallback = await this.selectSource({ force, signal });
+      throwIfAborted(signal);
+      this.assetSelectionCache = { ...fallback, preference: 'auto', benchmarkFailed: true, checkedAt: Date.now() };
+      return this.assetSelectionCache;
+    }
+    const fastest = successful[0];
+    this.assetSelectionCache = { ...fastest.source, preference: 'auto',
+      throughput: fastest.benchmark.bytesPerSecond,
+      speeds: Object.fromEntries(successful.map(candidate => [candidate.source.id, candidate.benchmark.bytesPerSecond])),
+      checkedAt: Date.now() };
+    return this.assetSelectionCache;
+  }
+
   getCandidateUrls(type, context, preferredSourceId) {
     const standardUrls = unique(
       this.sourceOrder(preferredSourceId).map((sourceId) =>
@@ -419,7 +457,21 @@ class MinecraftSourceManager {
     const libraryUrls = this.downloadPreference === 'auto'
       ? this.sourceOrder('bmclapi').map((sourceId) => resolveSourceUrl(sourceId, type, context))
       : standardUrls;
-    return unique([...libraryUrls, lss233Url]);
+    let neoForgeCdn;
+    try {
+      const original = new URL(context.originalUrl);
+      if (original.protocol === 'https:' && original.hostname === 'maven.neoforged.net'
+          && !original.username && !original.password && !original.port) {
+        original.hostname = 'neoforged.forgecdn.net';
+        neoForgeCdn = original.href;
+      }
+    } catch { /* Libraries without an original Maven URL use their existing candidates. */ }
+    const candidates = neoForgeCdn
+      ? libraryUrls.flatMap(url => url === context.originalUrl
+        ? this.downloadPreference === 'official' ? [url, neoForgeCdn] : [neoForgeCdn, url]
+        : [url])
+      : libraryUrls;
+    return unique([...candidates, lss233Url]);
   }
 
   async fetchJsonFromSources(type, context, preferredSourceId, { signal, sha1, size, validate } = {}) {

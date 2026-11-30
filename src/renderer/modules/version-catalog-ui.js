@@ -1,7 +1,9 @@
 (function exposeUiModules(root) {
   function createVersionCatalogUi(context) {
+    let onlineCatalog;
     let onlineCatalogError;
     let installationActive = false;
+    const renderedLoaders = new Map();
     const { state, document, minecraft, delay, fallbackLocalVersionResult, fallbackLoaderResult, fallbackVersionResult,
       loaderNames, versionSelect, versionCatalog, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter,
       versionEmpty, refreshVersionsButton, downloadVersionButton, deleteVersionButton, clearVersionSelectionButton,
@@ -13,6 +15,18 @@
         return undefined;
       }
       return state.remoteVersions.find((version) => version.id === versionCatalog.value);
+    }
+
+    function renderVersionCatalogStatus() {
+      const installedCount = state.filteredVersions.filter((version) => version.installed).length;
+      const repairCount = state.filteredVersions.filter((version) => !version.installed && version.localFilesPresent).length;
+      const query = versionSearch.value.trim();
+      const message = state.filteredVersions.length
+        ? `${state.filteredVersions.length} 个版本 · ${installedCount} 个原版已安装${repairCount ? ` · ${repairCount} 个待修复` : ''}`
+        : query ? `没有找到“${query}”，可更换关键词或筛选条件`
+          : versionTypeFilter.value === 'installed' ? '当前目录没有已安装版本，可切换到正式版下载' : '没有符合条件的版本';
+      versionEmpty.textContent = onlineCatalogError
+        ? `${message}；在线版本加载失败：${readableError(onlineCatalogError)}` : message;
     }
 
     function renderLocalProfileOptions() {
@@ -33,9 +47,14 @@
         option.value = profile.targetId ?? profile.profileId;
         const loaderLabel = loaderNames[profile.loaderType] ?? '自定义';
         const displayName = profile.displayName ?? profile.profileId;
+        const loaderVersion = !profile.isInstance && profile.inheritsFrom
+          ? localLoaderVersion(profile, { id: profile.inheritsFrom }, profile.loaderType) : undefined;
         option.textContent = profile.loaderType === 'vanilla'
           ? displayName
-          : `${displayName} · ${loaderLabel}`;
+          : `${displayName} · ${loaderLabel}${loaderVersion ? ` ${loaderVersion}` : ''}`;
+        if (!profile.isInstance && !loaderVersion && profile.profileId !== displayName) {
+          option.textContent += ` · ${profile.profileId}`;
+        }
         if (!profile.complete) option.textContent += ' · 待验证或修复';
         versionSelect.append(option);
       }
@@ -147,7 +166,43 @@
     }
 
     function selectedLoaderVersion() {
-      return state.loaderVersions.find((loader) => loader.version === loaderVersionSelect.value);
+      const loader = renderedLoaders.get(loaderVersionSelect.value);
+      return state.loaderVersions.includes(loader) ? loader : undefined;
+    }
+
+    function isNeoForgeUnsupportedGameVersion(gameVersion) {
+      const match = /^1\.(\d+)(?:\.(\d+))?(?:-(?:pre|rc)\d+)?$/i.exec(gameVersion ?? '');
+      if (!match) return false;
+      const minor = Number(match[1]);
+      const patch = Number(match[2] ?? 0);
+      return minor < 20 || (minor === 20 && patch <= 1);
+    }
+
+    function localLoaderVersion(profile, gameVersion, loaderType) {
+      const id = profile.profileId;
+      const game = gameVersion.id;
+      if (loaderType === 'forge' || (loaderType === 'neoforge' && isNeoForgeUnsupportedGameVersion(game))) {
+        const prefix = `${game}-forge-`;
+        return id.startsWith(prefix) ? id.slice(prefix.length) : undefined;
+      }
+      if (loaderType === 'neoforge') {
+        const prefix = `${game}-neoforge-`;
+        if (id.startsWith(prefix)) return id.slice(prefix.length);
+        if (id.startsWith('neoforge-')) return id.slice('neoforge-'.length);
+        return undefined;
+      }
+      if (loaderType === 'fabric') {
+        const suffix = `-${game}`;
+        return id.startsWith('fabric-loader-') && id.endsWith(suffix)
+          ? id.slice('fabric-loader-'.length, -suffix.length) : undefined;
+      }
+      if (loaderType === 'quilt') {
+        const prefix = 'quilt-loader-';
+        const suffix = `-${game}`;
+        return id.startsWith(prefix) && id.endsWith(suffix)
+          ? id.slice(prefix.length, -suffix.length) : undefined;
+      }
+      return undefined;
     }
 
     function localLoaderVersions(gameVersion, loaderType) {
@@ -156,7 +211,7 @@
         version: gameVersion.id,
         stable: true,
         installed: gameVersion.installed,
-        profileId: gameVersion.installed ? gameVersion.id : undefined
+        profileId: gameVersion.profileId ?? (gameVersion.installed ? gameVersion.id : undefined)
       }];
 
       const byId = new Map(state.localProfiles.filter((profile) => !profile.isInstance)
@@ -171,21 +226,45 @@
         return false;
       }
       return [...byId.values()]
-        .filter((profile) => profile.valid && profile.complete
-          && profile.loaderType === loaderType && inheritsGame(profile))
-        .map((profile) => ({ version: profile.profileId, installed: true, profileId: profile.profileId, localOnly: true }));
+        .filter((profile) => profile.valid && profile.loaderType === loaderType && inheritsGame(profile))
+        .map((profile) => {
+          const version = localLoaderVersion(profile, gameVersion, loaderType);
+          return { version: version || profile.profileId, installed: profile.complete,
+            profileId: profile.profileId, localOnly: true, repair: !profile.complete,
+            localUseOnly: !version || (loaderType === 'neoforge' && isNeoForgeUnsupportedGameVersion(gameVersion.id)) };
+        });
+    }
+
+    function updateLoaderTypeOptions(gameVersion) {
+      const installedLegacy = isNeoForgeUnsupportedGameVersion(gameVersion?.id)
+        && localLoaderVersions(gameVersion, 'neoforge').some((loader) => loader.installed);
+      const hideNeoForge = isNeoForgeUnsupportedGameVersion(gameVersion?.id) && !installedLegacy;
+      const neoForgeOption = [...(loaderTypeSelect.options ?? [])].find((option) => option.value === 'neoforge');
+      if (neoForgeOption) {
+        neoForgeOption.hidden = hideNeoForge;
+        neoForgeOption.disabled = hideNeoForge;
+      }
+      if (hideNeoForge && loaderTypeSelect.value === 'neoforge') loaderTypeSelect.value = 'vanilla';
     }
 
     function seedLoaderCatalogWithLocalProfiles() {
       state.loaderLoadToken += 1;
       state.loaderCatalogLoading = false;
-      state.loaderVersions = localLoaderVersions(selectedRemoteVersion(), loaderTypeSelect.value);
+      const gameVersion = selectedRemoteVersion();
+      updateLoaderTypeOptions(gameVersion);
+      state.loaderVersions = localLoaderVersions(gameVersion, loaderTypeSelect.value);
       renderLoaderCatalog();
     }
 
     function renderLoaderCatalog(preferredVersion) {
       const previousVersion = preferredVersion ?? loaderVersionSelect.value;
+      const previousProfile = preferredVersion === undefined ? renderedLoaders.get(previousVersion)?.profileId : undefined;
       loaderVersionSelect.replaceChildren();
+      renderedLoaders.clear();
+      const versionCounts = new Map();
+      for (const loader of state.loaderVersions) {
+        versionCounts.set(loader.version, (versionCounts.get(loader.version) ?? 0) + 1);
+      }
 
       const groups = [
         { label: '已安装', loaders: state.loaderVersions.filter((loader) => loader.installed) },
@@ -197,15 +276,19 @@
         optionGroup.label = `${group.label}（${group.loaders.length}）`;
         for (const loader of group.loaders) {
           const option = document.createElement('option');
-          option.value = loader.version;
-          option.textContent = loader.version;
+          const duplicate = versionCounts.get(loader.version) > 1 && loader.profileId;
+          option.value = duplicate ? `${loader.version}:${loader.profileId}` : loader.version;
+          const profileLabel = duplicate ? ` · ${loader.profileId}` : '';
+          option.textContent = `${loader.version}${profileLabel} · ${loader.repair ? '待修复' : loader.installed ? '已安装' : '可安装'}`;
+          renderedLoaders.set(option.value, loader);
           optionGroup.append(option);
         }
         loaderVersionSelect.append(optionGroup);
       }
 
       const previousOption = [...loaderVersionSelect.options]
-        .find((option) => option.value === previousVersion);
+        .find((option) => previousProfile ? renderedLoaders.get(option.value)?.profileId === previousProfile
+          : option.value === previousVersion);
       if (previousOption) {
         previousOption.selected = true;
       } else if (loaderVersionSelect.options.length > 0) {
@@ -223,12 +306,18 @@
     async function loadLoaderCatalog(force = false) {
       if (state.versionDownloadActive) return;
       const gameVersion = selectedRemoteVersion();
+      updateLoaderTypeOptions(gameVersion);
       const loaderType = loaderTypeSelect.value;
       const requestToken = ++state.loaderLoadToken;
       const request = context.beginRequest?.('loaders');
-      const localLoaders = localLoaderVersions(gameVersion, loaderType);
+      const legacyNeoForge = loaderType === 'neoforge' && isNeoForgeUnsupportedGameVersion(gameVersion?.id);
+      const localLoaders = localLoaderVersions(gameVersion, loaderType)
+        .filter((loader) => !legacyNeoForge || loader.installed);
       state.loaderVersions = localLoaders;
       state.loaderCatalogLoading = false;
+      // Clear notices owned by the previous game/loader before starting a new
+      // lookup, including when switching to vanilla or an empty selection.
+      renderVersionCatalogStatus();
 
       if (!gameVersion) {
         request?.finish();
@@ -239,6 +328,13 @@
       if (loaderType === 'vanilla') {
         request?.finish();
         renderLoaderCatalog(gameVersion.id);
+        return;
+      }
+
+      if (legacyNeoForge) {
+        request?.finish();
+        renderLoaderCatalog();
+        versionEmpty.textContent = `Minecraft ${gameVersion.id} 仅列出本地 NeoForge 配置`;
         return;
       }
 
@@ -259,10 +355,22 @@
           ? await minecraft.listLoaders(gameVersion.id, loaderType, { force })
           : await delay(180).then(() => fallbackLoaderResult(gameVersion.id, loaderType));
         if (requestToken !== state.loaderLoadToken || request?.signal.aborted) return;
-        const onlineProfileIds = new Set(result.versions.map((loader) => loader.profileId));
-        state.loaderVersions = [...result.versions,
-          ...localLoaders.filter((loader) => !onlineProfileIds.has(loader.profileId))];
+        const localByVersion = new Map();
+        const localByProfile = new Map();
+        for (const local of localLoaders) {
+          localByProfile.set(local.profileId, local);
+          if (!local.localUseOnly && (!localByVersion.has(local.version) || local.installed)) {
+            localByVersion.set(local.version, local);
+          }
+        }
+        state.loaderVersions = result.versions.map((loader) => {
+          const local = localByProfile.get(loader.profileId) ?? localByVersion.get(loader.version);
+          return local ? { ...loader, ...local, version: loader.version, localOnly: false, localUseOnly: false } : loader;
+        });
+        const profileIds = new Set(state.loaderVersions.map((loader) => loader.profileId));
+        state.loaderVersions.push(...localLoaders.filter((loader) => !profileIds.has(loader.profileId)));
         renderLoaderCatalog();
+        renderVersionCatalogStatus();
         if (state.loaderVersions.length === 0) {
           versionEmpty.textContent = `${loaderNames[loaderType]} 暂不支持 Minecraft ${gameVersion.id}`;
         }
@@ -305,11 +413,16 @@
       const loaderType = loaderTypeSelect.value;
       const loader = selectedLoaderVersion();
       const busy = Boolean(state.versionDownloadActive || state.fabricApiConfirmationActive || state.versionDeleteActive || state.versionVerifyActive);
-      const localOnlyUnavailable = Boolean(version?.localOnly && loaderType === 'vanilla' && !loader?.installed);
+      const localOnlyUnavailable = Boolean(version?.localOnly && loaderType === 'vanilla' && !loader?.profileId);
       if (refreshVersionsButton) refreshVersionsButton.disabled = busy || Boolean(state.versionCatalogLoading);
       loaderTypeSelect.disabled = !version || busy;
       loaderVersionSelect.disabled = !version || busy || loaderType === 'vanilla' || !state.loaderVersions.length;
-      downloadVersionButton.disabled = !version || !loader || busy || localOnlyUnavailable;
+      downloadVersionButton.disabled = !version || !loader || busy || localOnlyUnavailable
+        || Boolean(loader.localUseOnly && !loader.installed);
+      if (context.useVersionButton) {
+        context.useVersionButton.hidden = !loader?.installed || Boolean(loader.localUseOnly);
+        context.useVersionButton.disabled = busy;
+      }
       if (context.addFabricApiButton) {
         context.addFabricApiButton.hidden = loaderType !== 'fabric';
         context.addFabricApiButton.disabled = !version || !loader || busy;
@@ -327,7 +440,7 @@
               : !loader ? (state.loaderCatalogLoading ? '正在获取加载器版本' : '暂无可用加载器')
                 : loader.installed ? '已安装，可直接使用'
                   : localOnlyUnavailable ? '仅本地，可选择已安装加载器'
-                  : version.localFilesPresent && version.complete === false && loaderType === 'vanilla'
+                  : loader.repair || (version.localFilesPresent && version.complete === false && loaderType === 'vanilla')
                     ? '文件不完整，安装时补齐' : '待安装';
           summary = `Minecraft ${version.id} · ${target} · ${availability}`;
         }
@@ -353,12 +466,16 @@
         downloadVersionButton.textContent = '请选择已安装加载器';
         return;
       }
-      if (loader.installed) {
-        downloadVersionButton.textContent = '使用此版本';
+      if (loader.localUseOnly) {
+        downloadVersionButton.textContent = loader.installed ? '使用此版本' : '本地配置不完整';
         return;
       }
       if (state.lastDownloadFailed) {
         downloadVersionButton.textContent = '重试';
+        return;
+      }
+      if (loader.installed) {
+        downloadVersionButton.textContent = '重新安装';
         return;
       }
       downloadVersionButton.textContent = loaderType === 'vanilla'
@@ -385,6 +502,15 @@
         }
       }
       const latest = {};
+      const installedLoaderLabels = new Map();
+      for (const profile of localProfiles.values()) {
+        if (!profile.complete || !profile.inheritsFrom || profile.loaderType === 'custom') continue;
+        const version = localLoaderVersion(profile, { id: profile.inheritsFrom }, profile.loaderType) ?? profile.profileId;
+        const label = `${loaderNames[profile.loaderType] ?? profile.loaderType} ${version}`;
+        const labels = installedLoaderLabels.get(profile.inheritsFrom) ?? new Set();
+        labels.add(label);
+        installedLoaderLabels.set(profile.inheritsFrom, labels);
+      }
       for (const version of state.remoteVersions) {
         if (version.localOnly || !['release', 'snapshot'].includes(version.type)) continue;
         const previous = latest[version.type];
@@ -410,9 +536,10 @@
       });
       if (query) state.filteredVersions.sort((a, b) => searchRank(a) - searchRank(b));
 
-      const installedVersions = state.filteredVersions.filter((version) => version.installed);
-      const repairVersions = state.filteredVersions.filter((version) => !version.installed && version.localFilesPresent);
-      const availableVersions = state.filteredVersions.filter((version) => !version.installed && !version.localFilesPresent);
+      const hasInstalledProfile = (version) => version.installed || installedBaseIds.has(version.id);
+      const installedVersions = state.filteredVersions.filter(hasInstalledProfile);
+      const repairVersions = state.filteredVersions.filter((version) => !hasInstalledProfile(version) && version.localFilesPresent);
+      const availableVersions = state.filteredVersions.filter((version) => !hasInstalledProfile(version) && !version.localFilesPresent);
 
       versionCatalog.replaceChildren();
       const groups = query ? [{ label: '搜索结果', versions: state.filteredVersions }] : [
@@ -432,10 +559,12 @@
           if (latest.snapshot?.id === version.id) details.push('最新快照');
           if (version.installed) details.push('已安装');
           else if (installedBaseIds.has(version.id)) details.push('已装加载器');
-          else if (version.localFilesPresent) details.push('待修复');
+          const loaderLabels = installedLoaderLabels.get(version.id);
+          if (loaderLabels?.size) details.push([...loaderLabels].join('、'));
+          if (!version.installed && version.localFilesPresent) details.push('待修复');
           if (version.localOnly) details.push('仅本地');
           option.textContent = `${version.id}  ·  ${details.join(' · ')}`;
-          option.disabled = version.localOnly === true && !version.installed && !installedBaseIds.has(version.id);
+          option.disabled = version.localOnly === true && !version.profileId && !version.installed && !installedBaseIds.has(version.id);
           optionGroup.append(option);
         }
         versionCatalog.append(optionGroup);
@@ -450,15 +579,13 @@
         versionCatalog.selectedIndex = firstEnabledOption ? firstEnabledOption.index : -1;
       }
 
-      versionEmpty.textContent = state.filteredVersions.length
-        ? `${state.filteredVersions.length} 个版本 · ${installedVersions.length} 个原版已安装${repairVersions.length ? ` · ${repairVersions.length} 个待修复` : ''}`
-        : query ? `没有找到“${versionSearch.value.trim()}”，可更换关键词或筛选条件`
-          : type === 'installed' ? '当前目录没有已安装版本，可切换到正式版下载' : '没有符合条件的版本';
+      renderVersionCatalogStatus();
       updateVersionAction();
     }
 
     function invalidateVersionCatalogForDirectoryChange() {
       for (const key of ['local-profiles', 'loaders', 'versions']) context.cancelRequest?.(key);
+      onlineCatalog = undefined;
       onlineCatalogError = undefined;
       cancelFabricApiConfirmation();
       // 安装状态只对当前游戏目录有效。切换目录后不能继续复用上一个目录的
@@ -520,16 +647,13 @@
         seedLoaderCatalogWithLocalProfiles();
       }
       versionEmpty.textContent = '正在加载在线版本，可继续使用已安装版本…';
-      let catalogError;
-
       // Local disk scans and the online catalog are separate modules. Either one
       // can populate the list without waiting for the other one to settle.
       void Promise.resolve().then(() => context.refreshLocalProfiles(force)).then(() => {
         if (requestToken !== state.versionCatalogLoadToken || state.versionDownloadActive) return;
-        if (state.versionCatalogLoaded) state.remoteVersions = mergeRemoteAndLocalVersions(state.remoteVersions);
+        if (onlineCatalog) state.remoteVersions = mergeRemoteAndLocalVersions(onlineCatalog);
         else seedCatalogWithLocalProfiles();
         renderVersionCatalog(versionCatalog.value || initialSelection);
-        if (catalogError) versionEmpty.textContent = `在线版本加载失败：${readableError(catalogError)}`;
         void loadLoaderCatalog(force);
       }).catch((error) => {
         if (requestToken === state.versionCatalogLoadToken) {
@@ -542,13 +666,13 @@
           ? await minecraft.listVersions({ force })
           : await delay(250).then(fallbackVersionResult);
         if (requestToken !== state.versionCatalogLoadToken || request?.signal.aborted) return;
-        state.remoteVersions = mergeRemoteAndLocalVersions(result.versions);
+        onlineCatalog = result.versions;
+        state.remoteVersions = mergeRemoteAndLocalVersions(onlineCatalog);
         state.versionCatalogLoaded = true;
         renderVersionCatalog(versionCatalog.value || initialSelection);
         void loadLoaderCatalog(force);
       } catch (error) {
         if (requestToken !== state.versionCatalogLoadToken) return;
-        catalogError = error;
         onlineCatalogError = error;
         const message = readableError(error);
         versionEmpty.textContent = state.localProfiles.length > 0

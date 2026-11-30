@@ -29,8 +29,9 @@ function fixture() {
     document: { createElement: () => ({ children: [], append(child) { this.children.push(child); } }) },
     versionCatalog: select(), versionSelect: { value: '' },
     versionSearch: { value: '' }, versionTypeFilter: { value: 'all' },
-    loaderTypeSelect: { value: 'vanilla' }, loaderVersionSelect: select(),
-    loaderNames: { vanilla: '原版', fabric: 'Fabric' },
+    loaderTypeSelect: { value: 'vanilla', options: ['vanilla', 'fabric', 'quilt', 'forge', 'neoforge'].map((value) => ({ value })) },
+    loaderVersionSelect: select(),
+    loaderNames: { vanilla: '原版', fabric: 'Fabric', neoforge: 'NeoForge' },
     versionEmpty: {}, versionSelectionSummary: {}, refreshVersionsButton: {},
     downloadVersionButton: {}, addFabricApiButton: {}, deleteVersionButton: {}, clearVersionSelectionButton: {},
     versionTypeName: (type) => ({ release: '正式版', snapshot: '快照版' }[type] ?? type),
@@ -157,6 +158,141 @@ test('安装时锁定加载器选择，结束后恢复，空加载器列表保�
   assert.equal(context.downloadVersionButton.disabled, true);
 });
 
+test('1.20.1 及以下隐藏 NeoForge 新安装入口，切到 1.20.2 后恢复', async () => {
+  const { state, context, ui } = fixture();
+  state.remoteVersions = ['1.16.5', '1.20', '1.20.1', '1.20.2'].map((id) => ({ id, type: 'release' }));
+  context.loaderTypeSelect.value = 'neoforge';
+  const requested = [];
+  context.minecraft.listLoaders = async (gameVersion, loaderType) => {
+    requested.push({ gameVersion, loaderType });
+    assert.equal(gameVersion, '1.20.2', '1.20.1 must not query or reuse legacy online versions');
+    return { versions: [{ version: '20.2.93' }] };
+  };
+  ui.renderVersionCatalog('1.20.1');
+  await ui.loadLoaderCatalog();
+  const neoForgeOption = context.loaderTypeSelect.options.find((option) => option.value === 'neoforge');
+  assert.equal(neoForgeOption.hidden, true);
+  assert.equal(neoForgeOption.disabled, true);
+  assert.equal(context.loaderTypeSelect.value, 'vanilla');
+  assert.equal(context.loaderVersionSelect.value, '1.20.1');
+  assert.equal(context.downloadVersionButton.textContent, '下载原版');
+  for (const id of ['1.16.5', '1.20']) {
+    context.versionCatalog.value = id;
+    context.loaderTypeSelect.value = 'neoforge';
+    await ui.loadLoaderCatalog();
+    assert.equal(neoForgeOption.hidden, true);
+    assert.equal(context.loaderTypeSelect.value, 'vanilla');
+    assert.equal(context.loaderVersionSelect.value, id);
+  }
+  assert.deepEqual(requested, []);
+
+  context.versionCatalog.value = '1.20.2';
+  await ui.loadLoaderCatalog();
+  assert.equal(neoForgeOption.hidden, false);
+  assert.equal(neoForgeOption.disabled, false);
+  context.loaderTypeSelect.value = 'neoforge';
+  await ui.loadLoaderCatalog();
+  assert.equal(context.loaderVersionSelect.value, '20.2.93');
+  assert.deepEqual(requested, [{ gameVersion: '1.20.2', loaderType: 'neoforge' }]);
+});
+
+test('已安装的 1.20.1 NeoForge 仅显示本地配置，不列出历史安装版本', async () => {
+  const { state, context, ui } = fixture();
+  const profileId = '1.20.1-forge-47.1.106';
+  state.remoteVersions = [{ id: '1.20.1', type: 'release', installed: true }];
+  state.localProfiles = [{ profileId, inheritsFrom: '1.20.1', valid: true, complete: true, loaderType: 'neoforge' }];
+  context.loaderTypeSelect.value = 'neoforge';
+  context.minecraft.listLoaders = async () => { throw new Error('legacy catalog must not be requested'); };
+  ui.renderVersionCatalog();
+  await ui.loadLoaderCatalog();
+  assert.equal(state.loaderVersions.length, 1);
+  assert.equal(state.loaderVersions[0].profileId, profileId);
+  assert.equal(state.loaderVersions[0].installed, true);
+  assert.equal(context.downloadVersionButton.textContent, '使用此版本');
+  assert.equal(context.downloadVersionButton.disabled, false);
+  assert.equal(context.loaderTypeSelect.options.find((option) => option.value === 'neoforge').hidden, false);
+});
+
+test('同一个加载器版本的两个本地配置仍可单独选择', async () => {
+  const { state, context, ui } = fixture();
+  const profileIds = ['1.21.1-neoforge-21.1.267', 'neoforge-21.1.267'];
+  state.remoteVersions = [{ id: '1.21.1', type: 'release', installed: true }];
+  state.localProfiles = profileIds.map((profileId) => ({ profileId, inheritsFrom: '1.21.1',
+    valid: true, complete: true, loaderType: 'neoforge' }));
+  context.loaderTypeSelect.value = 'neoforge';
+  context.minecraft.listLoaders = async () => ({ versions: [{ version: '21.1.267', installed: true, profileId: profileIds[0] }] });
+  ui.renderVersionCatalog();
+  await ui.loadLoaderCatalog();
+  assert.equal(context.loaderVersionSelect.options.length, 2);
+  for (const profileId of profileIds) {
+    const option = context.loaderVersionSelect.options.find((entry) => entry.textContent.includes(` · ${profileId} · `));
+    context.loaderVersionSelect.value = option.value;
+    assert.equal(ui.selectedLoaderVersion().profileId, profileId);
+  }
+  await ui.loadLoaderCatalog(true);
+  assert.equal(ui.selectedLoaderVersion().profileId, profileIds[1]);
+});
+
+test('切到 1.20.1 后晚到的 NeoForge 列表不能恢复隐藏的安装入口', async () => {
+  const { state, context, ui } = fixture();
+  state.remoteVersions = ['1.21.1', '1.20.1'].map((id) => ({ id, type: 'release' }));
+  context.loaderTypeSelect.value = 'neoforge';
+  let finish;
+  context.minecraft.listLoaders = () => new Promise((resolve) => { finish = resolve; });
+  ui.renderVersionCatalog('1.21.1');
+  const pending = ui.loadLoaderCatalog();
+  context.versionCatalog.value = '1.20.1';
+  await ui.loadLoaderCatalog();
+  finish({ versions: [{ version: '21.1.267' }] });
+  await pending;
+  assert.equal(context.loaderTypeSelect.value, 'vanilla');
+  assert.equal(context.loaderVersionSelect.value, '1.20.1');
+  assert.equal(context.loaderTypeSelect.options.find((option) => option.value === 'neoforge').hidden, true);
+  assert.doesNotMatch(context.versionSelectionSummary.textContent, /NeoForge/);
+});
+
+test('切换到支持 NeoForge 的版本时清除上一个版本的不支持提示', async () => {
+  const { state, context, ui } = fixture();
+  state.remoteVersions = ['1.19.2', '1.20.2'].map((id) => ({ id, type: 'release' }));
+  context.loaderTypeSelect.value = 'neoforge';
+  ui.renderVersionCatalog('1.19.2');
+  let finish;
+  context.minecraft.listLoaders = (gameVersion) => {
+    assert.equal(gameVersion, '1.20.2');
+    return new Promise((resolve) => { finish = resolve; });
+  };
+  context.versionCatalog.value = '1.20.2';
+  const pending = ui.loadLoaderCatalog();
+  assert.doesNotMatch(context.versionEmpty.textContent, /暂不支持/);
+  finish({ versions: [{ version: '20.2.93', installed: false }] });
+  await pending;
+  assert.equal(context.loaderVersionSelect.value, '20.2.93');
+  assert.equal(context.downloadVersionButton.textContent, '安装 NeoForge');
+  assert.equal(context.downloadVersionButton.disabled, false);
+  assert.match(context.versionSelectionSummary.textContent, /Minecraft 1.20.2 · NeoForge 20.2.93/);
+  assert.doesNotMatch(context.versionEmpty.textContent, /暂不支持|获取失败/);
+});
+
+test('重试加载器或切回原版时清除旧的获取失败提示', async () => {
+  const { state, context, ui } = fixture();
+  state.remoteVersions = [{ id: '1.20.2', type: 'release' }];
+  context.loaderTypeSelect.value = 'neoforge';
+  ui.renderVersionCatalog();
+  context.minecraft.listLoaders = async () => { throw new Error('network unavailable'); };
+  await ui.loadLoaderCatalog();
+  assert.match(context.versionEmpty.textContent, /NeoForge 获取失败/);
+  context.minecraft.listLoaders = async () => ({ versions: [{ version: '20.2.93' }] });
+  await ui.loadLoaderCatalog(true);
+  assert.doesNotMatch(context.versionEmpty.textContent, /获取失败/);
+
+  context.minecraft.listLoaders = async () => { throw new Error('network unavailable'); };
+  await ui.loadLoaderCatalog(true);
+  context.loaderTypeSelect.value = 'vanilla';
+  await ui.loadLoaderCatalog();
+  assert.equal(context.downloadVersionButton.textContent, '下载原版');
+  assert.doesNotMatch(context.versionEmpty.textContent, /获取失败|暂不支持/);
+});
+
 test('Fabric API 入口仅随 Fabric 显示，已安装时允许添加，确认与安装期间禁用', () => {
   const { state, context, ui } = fixture();
   state.remoteVersions = [{ id: '1.21.1', type: 'release' }];
@@ -244,7 +380,7 @@ test('安装开始后旧在线刷新不替换安装对象，也不能重新解�
     assert.equal(ui.selectedRemoteVersion(), installingVersion);
     assert.equal(ui.selectedLoaderVersion(), installingLoader);
     assert.equal(context.refreshVersionsButton.disabled, !finishAfterInstallation);
-    assert.equal(context.downloadVersionButton.textContent, finishAfterInstallation ? '使用此版本' : '正在安装');
+    assert.equal(context.downloadVersionButton.textContent, finishAfterInstallation ? '重新安装' : '正在安装');
   }
 });
 

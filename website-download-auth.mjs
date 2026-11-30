@@ -138,12 +138,21 @@ export async function authorizeWebsiteDownload({ tag, asset, expectedUrl, contai
   const turnstile = await loadWidget();
   checkCancelled(signal);
   let widgetId;
+  let widgetContainer;
   let abortListener;
   try {
+    // Turnstile widgets keep internal state after completion. Render each
+    // attempt in a fresh child so a second download never reuses a completed
+    // widget or stale iframe from the previous attempt.
+    const ownerDocument = container?.ownerDocument
+      ?? (typeof document !== 'undefined' ? document : null);
+    widgetContainer = ownerDocument?.createElement?.('div') ?? {};
+    widgetContainer.className = 'download-turnstile-widget';
+    container.replaceChildren(widgetContainer);
     const token = await new Promise((resolve, reject) => {
       abortListener = () => reject(signal.reason ?? Object.assign(new Error('Download cancelled'), { name: 'AbortError' }));
       signal?.addEventListener('abort', abortListener, { once: true });
-      widgetId = turnstile.render(container, {
+      widgetId = turnstile.render(widgetContainer, {
         sitekey: config.siteKey, action: 'download', theme: 'auto', size: 'flexible',
         callback: value => typeof value === 'string' && value.length > 0 && value.length <= 2048
           ? resolve(value) : reject(failure('VERIFICATION_FAILED', 'Human verification failed')),
@@ -164,6 +173,7 @@ export async function authorizeWebsiteDownload({ tag, asset, expectedUrl, contai
   } finally {
     signal?.removeEventListener('abort', abortListener);
     if (widgetId !== undefined) {
+      try { turnstile.reset?.(widgetId); } catch { /* A completed widget may already be reset. */ }
       try { turnstile.remove?.(widgetId); } catch { /* A removed widget cannot authorize another download. */ }
     }
     container.replaceChildren();

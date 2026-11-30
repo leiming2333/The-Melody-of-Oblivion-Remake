@@ -45,10 +45,13 @@ const pageErrors = [];
 // This fake widget exists only in the isolated test session, never in the site.
 const widgetScript = `
   const widgets = new Map();
+  const renderedContainers = new WeakSet();
   let sequence = 0;
   globalThis.__fixtureTurnstile = { rendered: 0, removed: 0 };
   globalThis.turnstile = {
     render(container, options) {
+      if (renderedContainers.has(container)) throw new Error('Turnstile container was reused');
+      renderedContainers.add(container);
       const id = String(++sequence);
       const button = document.createElement('button');
       button.type = 'button';
@@ -65,7 +68,8 @@ const widgetScript = `
       widgets.get(id)?.remove();
       widgets.delete(id);
       globalThis.__fixtureTurnstile.removed++;
-    }
+    },
+    reset() {}
   };
 `;
 
@@ -292,7 +296,19 @@ async function main() {
   assert.equal(state.rangeRequests, 6);
   assert.ok(state.maxBodies >= 4);
   assert.equal(await window.webContents.executeJavaScript('globalThis.__fixtureTurnstile.removed'), 1);
-  const results = ['real browser: one verification, four concurrent ranges, correct saved size/SHA-256'];
+  const secondFileSaved = new Promise((resolve, reject) => { nextDownload = { resolve, reject }; });
+  await beginDownload();
+  await click('[data-fixture-turnstile]');
+  await waitFor("document.querySelector('#download-progress-text').textContent.includes('已校验')");
+  const secondFile = await secondFileSaved;
+  const secondSaved = await fs.readFile(secondFile);
+  assert.equal(secondSaved.length, bytes.length);
+  assert.equal(createHash('sha256').update(secondSaved).digest('hex'), hash);
+  await fs.rm(secondFile);
+  assert.equal(state.authorizations, 2);
+  assert.equal(state.verifiedTokens, 2);
+  assert.equal(await window.webContents.executeJavaScript('globalThis.__fixtureTurnstile.removed'), 2);
+  const results = ['real browser: repeated downloads reauthorize and save the verified file'];
 
   for (const mode of ['verification-failed', 'expired', 'corrupt', 'cancel-verification', 'cancel-transfer']) {
     await resetMode(mode);

@@ -1,6 +1,6 @@
 (function exposeUiModules(root) {
   function createDownloadUi(context) {
-    const { state, sourceHint, cancelDownloadButton, homeCancelDownloadButton, taskButton, downloadStatus,
+    const { state, sourceHint, cancelDownloadButton, downloadStatus,
       downloadMessage, downloadStage, downloadProgress, downloadPercent, gameStatus, statusBadge,
       downloadSpeed, downloadEta, downloadSize, downloadFiles, renderProgressBar } = context;
 
@@ -36,9 +36,6 @@
       }
       if (progress.cancellable === false) state.downloadCancellable = false;
       cancelDownloadButton.disabled = state.downloadCancelRequested || !state.downloadCancellable;
-      homeCancelDownloadButton.hidden = !state.downloadCancellable;
-      homeCancelDownloadButton.disabled = state.downloadCancelRequested;
-      taskButton.hidden = false;
       if (state.downloadCancelRequested && !['complete', 'cancelled', 'failed'].includes(progress.phase)) return;
       downloadStatus.hidden = false;
       downloadMessage.textContent = progress.message ?? '正在准备下载…';

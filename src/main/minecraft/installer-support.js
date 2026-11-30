@@ -88,13 +88,9 @@ async function fetchTrustedInstallerChecksum(officialUrl, signal, onProgress = (
   throw checksumError('INSTALLER_CHECKSUM_UNAVAILABLE', '官方没有提供可用的安装器校验信息，已停止安装');
 }
 
-async function verifyInstallerChecksum(installerPath, checksum, signal) {
-  if (!['sha256', 'sha1'].includes(checksum?.algorithm)
-      || !new RegExp(`^[a-f0-9]{${checksum.algorithm === 'sha256' ? 64 : 40}}$`, 'i').test(checksum?.digest ?? '')) {
-    throw checksumError('INSTALLER_CHECKSUM_INVALID', '安装器校验信息无效，已停止安装');
-  }
+async function hashInstaller(installerPath, algorithm, signal) {
   throwIfAborted(signal);
-  const hash = crypto.createHash(checksum.algorithm);
+  const hash = crypto.createHash(algorithm);
   const handle = await fs.open(installerPath, 'r');
   try {
     for await (const chunk of handle.createReadStream({ autoClose: false })) {
@@ -105,7 +101,19 @@ async function verifyInstallerChecksum(installerPath, checksum, signal) {
     await handle.close();
   }
   throwIfAborted(signal);
-  if (hash.digest('hex') !== checksum.digest.toLowerCase()) {
+  return hash.digest('hex');
+}
+
+async function readLocalInstallerChecksum(installerPath, signal) {
+  return { algorithm: 'sha256', digest: await hashInstaller(installerPath, 'sha256', signal) };
+}
+
+async function verifyInstallerChecksum(installerPath, checksum, signal) {
+  if (!['sha256', 'sha1'].includes(checksum?.algorithm)
+      || !new RegExp(`^[a-f0-9]{${checksum.algorithm === 'sha256' ? 64 : 40}}$`, 'i').test(checksum?.digest ?? '')) {
+    throw checksumError('INSTALLER_CHECKSUM_INVALID', '安装器校验信息无效，已停止安装');
+  }
+  if (await hashInstaller(installerPath, checksum.algorithm, signal) !== checksum.digest.toLowerCase()) {
     await fs.rm(installerPath, { force: true });
     throw checksumError('CHECKSUM_MISMATCH', '安装器文件校验失败，已删除损坏缓存，请重试', {
       algorithm: checksum.algorithm
@@ -143,4 +151,4 @@ async function ensureLauncherProfiles(gameDirectory, signal) {
   });
 }
 
-module.exports = { ensureLauncherProfiles, fetchTrustedInstallerChecksum, verifyInstallerChecksum };
+module.exports = { ensureLauncherProfiles, fetchTrustedInstallerChecksum, readLocalInstallerChecksum, verifyInstallerChecksum };

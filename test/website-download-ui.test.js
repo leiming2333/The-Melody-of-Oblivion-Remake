@@ -262,6 +262,27 @@ test('a verified click completes real parallel Range reads and saves only the ch
   assert.equal(h.objectUrls.size, 0);
 });
 
+test('a completed download can be started again without reloading the page', async () => {
+  let attempts = 0;
+  const h = await harness({ downloadImpl: async options => {
+    attempts++;
+    return { blob: new Blob([Buffer.alloc(options.asset.size)]), filename: options.asset.name, source: 'Cloudflare CDN' };
+  } });
+  await h.click().pending;
+  assert.equal(attempts, 1);
+  assert.equal(h.authorizations.length, 1);
+  assert.equal(h.downloadCalls.length, 1);
+  assert.equal(h.saved.length, 1);
+  assert.equal(h.element('#download-button').disabled, false);
+
+  await h.click().pending;
+  assert.equal(attempts, 2);
+  assert.equal(h.authorizations.length, 2);
+  assert.equal(h.downloadCalls.length, 2);
+  assert.equal(h.saved.length, 2);
+  assert.equal(h.element('#download-button').disabled, false);
+});
+
 test('missing or unsafe size/digest disables segmented downloads but retains GitHub alternatives', async () => {
   for (const changes of [{ size: 0 }, { size: '1048576' }, { size: Number.MAX_SAFE_INTEGER + 1 },
     { digest: null }, { digest: `sha256:${'x'.repeat(64)}` }]) {

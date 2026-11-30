@@ -13,14 +13,16 @@ function authorization(url = expectedUrl, expires = Math.floor(Date.now() / 1000
 function fixture({ enabled = true, baseUrl = websiteCdnConfig.baseUrl, serverResult = authorization(), serverStatus = 200 } = {}) {
   const calls = [];
   const removed = [];
+  const reset = [];
   let callbacks;
-  const container = { replaceChildren() { this.cleared = true; } };
+  const container = { replaceChildren(child) { this.child = child; this.cleared = true; } };
   const turnstile = {
     render(target, options) {
-      assert.equal(target, container);
+      assert.equal(target, container.child);
       callbacks = options;
       return 'widget-id';
     },
+    reset(id) { reset.push(id); },
     remove(id) { removed.push(id); }
   };
   const fetchImpl = async (url, options) => {
@@ -32,7 +34,7 @@ function fixture({ enabled = true, baseUrl = websiteCdnConfig.baseUrl, serverRes
     };
   };
   return {
-    calls, removed, container, turnstile, callbacks: () => callbacks,
+    calls, removed, reset, container, turnstile, callbacks: () => callbacks,
     options: { tag, asset, expectedUrl, container, fetchImpl, loadTurnstile: async () => turnstile }
   };
 }
@@ -57,7 +59,27 @@ test('only a Turnstile callback can authorize the exact protected signed URL', a
     tag, asset, turnstileToken: 'one-use-token'
   });
   assert.deepEqual(fixtureData.removed, ['widget-id']);
+  assert.deepEqual(fixtureData.reset, ['widget-id']);
   assert.equal(fixtureData.container.cleared, true);
+});
+
+test('a second authorization renders into a fresh Turnstile child', async () => {
+  const { authorizeWebsiteDownload } = await modulePromise;
+  const fixtureData = fixture();
+  const first = authorizeWebsiteDownload(fixtureData.options);
+  await new Promise(setImmediate);
+  const firstContainer = fixtureData.container.child;
+  fixtureData.callbacks().callback('first-token');
+  await first;
+
+  const second = authorizeWebsiteDownload(fixtureData.options);
+  await new Promise(setImmediate);
+  const secondContainer = fixtureData.container.child;
+  assert.notEqual(secondContainer, firstContainer);
+  fixtureData.callbacks().callback('second-token');
+  await second;
+  assert.deepEqual(fixtureData.removed, ['widget-id', 'widget-id']);
+  assert.deepEqual(fixtureData.reset, ['widget-id', 'widget-id']);
 });
 
 test('disabled configuration never renders Turnstile or sends an authorization request', async () => {
@@ -78,6 +100,7 @@ test('expired, timed out, and failed widget callbacks do not contact the authori
     await assert.rejects(pending, error => /VERIFICATION_/.test(error.code));
     assert.equal(fixtureData.calls.length, 1);
     assert.deepEqual(fixtureData.removed, ['widget-id']);
+    assert.deepEqual(fixtureData.reset, ['widget-id']);
   }
 });
 
@@ -93,6 +116,7 @@ test('cancellation removes the widget and a late callback cannot authorize a dow
   await new Promise(setImmediate);
   assert.equal(fixtureData.calls.length, 1);
   assert.deepEqual(fixtureData.removed, ['widget-id']);
+  assert.deepEqual(fixtureData.reset, ['widget-id']);
   assert.equal(fixtureData.container.cleared, true);
 });
 
@@ -104,6 +128,7 @@ test('a rejected server response never supplies a usable URL', async () => {
   fixtureData.callbacks().callback('rejected-token');
   await assert.rejects(pending, { code: 'VERIFICATION_FAILED' });
   assert.deepEqual(fixtureData.removed, ['widget-id']);
+  assert.deepEqual(fixtureData.reset, ['widget-id']);
 });
 
 test('the browser rejects unsigned, expired, malformed, or mismatched download permits', async () => {

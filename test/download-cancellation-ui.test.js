@@ -13,7 +13,6 @@ function fixture() {
     versionDownloadActive: true, downloadCancelRequested: false, downloadCancellable: true,
     activeTaskId: 'old-task',
     cancelDownloadButton: { disabled: false, addEventListener(_event, listener) { click = listener; } },
-    homeCancelDownloadButton: { disabled: false, hidden: false },
     downloadMessage: { textContent: 'Old task downloading' }, statusBadge: { textContent: 'DOWNLOAD' },
     minecraft: { cancelDownload(options) { requested.push(options.taskId); return response; } },
     showProblem(error) { problems.push(error); }
@@ -25,7 +24,7 @@ function fixture() {
     activeTaskId: 'new-task', versionDownloadActive: true,
     downloadCancelRequested: true, downloadCancellable: true,
     downloadMessage: { textContent: 'Cancelling new task' },
-    cancelDownloadButton: { disabled: true }, homeCancelDownloadButton: { disabled: true, hidden: false }
+    cancelDownloadButton: { disabled: true }
   });
   return { click, context, requested, problems, resolve, reject, nextTask };
 }
@@ -43,7 +42,6 @@ for (const outcome of ['accepted', 'not-found', 'committing', 'failed']) {
     assert.equal(f.context.downloadCancelRequested, true);
     assert.equal(f.context.downloadCancellable, true);
     assert.equal(f.context.cancelDownloadButton.disabled, true);
-    assert.equal(f.context.homeCancelDownloadButton.hidden, false);
     assert.equal(f.context.downloadMessage.textContent, 'Cancelling new task');
     assert.deepEqual(f.problems, []);
   });
@@ -59,16 +57,14 @@ test('a cancellation reply after the task finishes retains its terminal feedback
   assert.equal(f.context.downloadMessage.textContent, 'Download cancelled');
 });
 
-test('an active cancellation failure restores both cancellation controls', async () => {
+test('an active cancellation failure restores the download dialog cancellation control', async () => {
   const f = fixture();
   const pending = f.click();
   assert.equal(f.context.cancelDownloadButton.disabled, true);
-  assert.equal(f.context.homeCancelDownloadButton.disabled, true);
   f.reject(new Error('IPC failure'));
   await pending;
   assert.equal(f.context.downloadCancelRequested, false);
   assert.equal(f.context.cancelDownloadButton.disabled, false);
-  assert.equal(f.context.homeCancelDownloadButton.disabled, false);
   assert.equal(f.context.downloadMessage.textContent, 'Old task downloading');
   assert.equal(f.context.statusBadge.textContent, 'DOWNLOAD');
   assert.equal(f.problems.length, 1);
@@ -81,16 +77,13 @@ test('the current task can retry cancellation when the backend has not found a t
   await pending;
   assert.equal(f.context.downloadCancelRequested, false);
   assert.equal(f.context.cancelDownloadButton.disabled, false);
-  assert.equal(f.context.homeCancelDownloadButton.disabled, false);
 });
 
-test('the current commit boundary disables both cancellation controls', async () => {
+test('the current commit boundary disables the download dialog cancellation control', async () => {
   const f = fixture();
   const pending = f.click();
   f.resolve({ cancelled: 0, committing: true });
   await pending;
   assert.equal(f.context.downloadCancellable, false);
   assert.equal(f.context.cancelDownloadButton.disabled, true);
-  assert.equal(f.context.homeCancelDownloadButton.disabled, true);
-  assert.equal(f.context.homeCancelDownloadButton.hidden, true);
 });

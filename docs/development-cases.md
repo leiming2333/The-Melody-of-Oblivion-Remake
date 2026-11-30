@@ -67,10 +67,15 @@
 3. 选择步骤 2 已安装的普通 Fabric 配置，点击「添加 Fabric API」，选择兼容版本补装；查询时取消一次，再重试安装。此入口不用于整合包实例。
 4. 在独立测试配置中准备另一个或处于禁用状态的 Fabric API，尝试补装冲突版本并检查原文件；游戏运行时尝试补装，确认被阻止。
 5. 若修改了 Forge、NeoForge 或 Quilt 安装逻辑，再实际安装对应加载器；若修改了 Forge/NeoForge 依赖下载，在依赖下载期间取消一次，再重新安装。
+6. 关闭 VPN，在全新、独立的游戏测试目录中选择「自动」下载源，安装 Minecraft 1.21.1 与官方已发布的 NeoForge 21.1.267，使用 Java 21；也可选择另一个确实兼容的组合。不要预置安装器或官方摘要缓存。
+7. 检查安装日志中的 `Mirror installer downloaded` 和 `official checksum skipped`；保留请求记录，确认镜像成功时没有获取官方安装器 `.sha256` / `.sha1`。再用另一个全新目录和 BMCLAPI 设置重复安装，下载中取消一次后重试。
+8. 安装完成后启动对应配置，分别记录安装完成、启动准备通过和实际进入主菜单的结果；未运行到主菜单时，不将安装成功写成游戏运行验收通过。镜像与摘要策略见[加载器安装说明](loader-installation.md)。
 
 **预期**：选择 API 时只安装与当前游戏兼容且摘要通过的文件；新装时跳过不会自动加入 API。已装配置补装 API 时不重装加载器，写入该配置实际使用的 `mods` 目录；取消不开始任务，失败重试仍只补装 API，切换目标或目录后旧选择失效。同一 API 已存在时可复用；不同、同名或禁用 API 发生冲突时提示处理并保留原 Mod。游戏运行中拒绝修改。联合安装在加载器和所选 API 均完成后才显示成功；取消后不继续执行安装器处理器。官方没有发布的组合不应被当成兼容目标。
 
-**自动化对应**：[fabric-api-manager.test.js](../test/fabric-api-manager.test.js)、[fabric-api-ui.test.js](../test/fabric-api-ui.test.js)、[fabric-api-ipc.test.js](../test/fabric-api-ipc.test.js)、[renderer.test.js](../test/renderer.test.js)、[loader-manager.test.js](../test/loader-manager.test.js)、[quilt.test.js](../test/quilt.test.js)、[installer-archive.test.js](../test/installer-archive.test.js)。
+无 VPN 的全新 NeoForge 镜像安装不依赖预置摘要缓存，也不因官方安装器校验端点不可达而阻断；镜像成功时不请求官方校验文件。取消后不执行安装器，重试重新下载；安装、启动准备与进游戏结果分别记录。
+
+**自动化对应**：[fabric-api-manager.test.js](../test/fabric-api-manager.test.js)、[fabric-api-ui.test.js](../test/fabric-api-ui.test.js)、[fabric-api-ipc.test.js](../test/fabric-api-ipc.test.js)、[renderer.test.js](../test/renderer.test.js)、[loader-manager.test.js](../test/loader-manager.test.js)、[installer-checksum-cache.test.js](../test/installer-checksum-cache.test.js)、[quilt.test.js](../test/quilt.test.js)、[installer-archive.test.js](../test/installer-archive.test.js)。
 
 ## DC-05 整合包补齐、错误文件与重启恢复
 

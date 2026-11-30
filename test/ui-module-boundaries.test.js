@@ -60,7 +60,7 @@ test('an error notification failure cannot escape the failed module', () => {
 function downloadFixture() {
   const state = { activeTaskId: 'forge-install', versionDownloadActive: true, downloadCancellable: true,
     downloadCancelRequested: false, activeDownloadLabel: 'Forge', launcherSettings: { downloadConcurrency: 8 } };
-  const elements = Object.fromEntries(['sourceHint', 'cancelDownloadButton', 'homeCancelDownloadButton', 'taskButton',
+  const elements = Object.fromEntries(['sourceHint', 'cancelDownloadButton',
     'downloadStatus', 'downloadMessage', 'downloadStage', 'downloadProgress', 'downloadPercent', 'gameStatus',
     'statusBadge', 'downloadSpeed', 'downloadEta'].map((name) => [name, { hidden: true }]));
   const module = createModuleController({ create: () => createDownloadUi({ state, ...elements,
@@ -78,8 +78,8 @@ test('download progress belongs to its task and remains available while another 
     completedFiles: 1, totalFiles: 2 }]);
   assert.equal(f.elements.downloadMessage.textContent, 'Applying patches');
   assert.equal(f.elements.downloadPercent.textContent, '50%');
-  assert.equal(f.elements.taskButton.hidden, false);
-  assert.equal(f.elements.homeCancelDownloadButton.hidden, false);
+  assert.equal(f.elements.downloadStatus.hidden, false);
+  assert.equal(f.elements.cancelDownloadButton.disabled, false);
   assert.equal(f.elements.gameStatus.textContent, '正在安装 Forge');
   assert.equal(f.module.state, 'ready');
 });
@@ -88,7 +88,6 @@ test('a download commit boundary and pending cancellation cannot be overwritten 
   const f = downloadFixture();
   f.module.invoke('updateDownloadProgress', [{ phase: 'committing-instance', cancellable: false, message: 'Saving instance' }]);
   assert.equal(f.state.downloadCancellable, false);
-  assert.equal(f.elements.homeCancelDownloadButton.hidden, true);
   f.module.invoke('updateDownloadProgress', [{ phase: 'copying-overrides', cancellable: true }]);
   assert.equal(f.state.downloadCancellable, false);
   assert.equal(f.elements.cancelDownloadButton.disabled, true);

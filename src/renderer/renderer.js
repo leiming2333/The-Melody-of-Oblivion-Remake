@@ -85,9 +85,8 @@ const refreshVersionsButton = document.querySelector('#refreshVersionsButton');
 const deleteVersionButton = document.querySelector('#deleteVersionButton');
 const clearVersionSelectionButton = document.querySelector('#clearVersionSelectionButton');
 const downloadVersionButton = document.querySelector('#downloadVersionButton');
+const useVersionButton = document.querySelector('#useVersionButton');
 const cancelDownloadButton = document.querySelector('#cancelDownloadButton');
-const taskButton = document.querySelector('#taskButton');
-const homeCancelDownloadButton = document.querySelector('#homeCancelDownloadButton');
 const retryTaskButton = document.querySelector('#retryTaskButton');
 const downloadStatus = document.querySelector('#downloadStatus');
 const downloadMessage = document.querySelector('#downloadMessage');
@@ -847,7 +846,7 @@ function setJavaDownloadPanelOpen(open) {
 }
 
 async function prepareJavaDownloadSelection(requiredMajorVersion) {
-  if (javaDownloadActive) return;
+  if (javaDownloadActive || javaFixActive) return;
   const request = ++javaRequirementRequest;
   javaDownloadVersionSelect.value = '21';
   javaDownloadHint.textContent = '';
@@ -858,7 +857,7 @@ async function prepareJavaDownloadSelection(requiredMajorVersion) {
       : versionSelect.value && minecraft?.getJavaRequirement
         ? await minecraft.getJavaRequirement(versionSelect.value)
         : null;
-    if (request !== javaRequirementRequest || javaDownloadActive) return;
+    if (request !== javaRequirementRequest || javaDownloadActive || javaFixActive) return;
     if (requirement) {
       if ([8, 16, 17, 21, 25].includes(requirement.majorVersion)) {
         javaDownloadVersionSelect.value = String(requirement.majorVersion);
@@ -866,7 +865,7 @@ async function prepareJavaDownloadSelection(requiredMajorVersion) {
       javaDownloadHint.textContent = `当前游戏需要 Java ${requirement.majorVersion}`;
     }
   } catch (error) {
-    if (request === javaRequirementRequest) javaDownloadHint.textContent = readableError(error);
+    if (request === javaRequirementRequest && !javaDownloadActive && !javaFixActive) javaDownloadHint.textContent = readableError(error);
   }
 }
 
@@ -894,15 +893,15 @@ function renderJavaDownloadState() {
   const busy = javaDownloadActive || javaFixActive;
   javaDownloadVersionSelect.disabled = busy;
   javaDownloadStartButton.disabled = busy;
-  javaDownloadStartButton.textContent = javaDownloadActive ? '下载中' : '下载';
-  javaDownloadCancelButton.hidden = !javaDownloadActive;
+  javaDownloadStartButton.textContent = busy ? '下载中' : '下载';
+  javaDownloadCancelButton.hidden = !busy;
   gameDirectoryModeSelect.disabled = busy;
   settingsDialog.querySelector('[value="save"]').disabled = busy;
 }
 
 javaDownloadButton.addEventListener('click', () => {
   setJavaDownloadPanelOpen(javaDownloadPanel.hidden);
-  if (!javaDownloadPanel.hidden && !javaDownloadActive) void prepareJavaDownloadSelection();
+  if (!javaDownloadPanel.hidden && !javaDownloadActive && !javaFixActive) void prepareJavaDownloadSelection();
 });
 
 javaDownloadVersionSelect.addEventListener('change', () => {
@@ -911,19 +910,18 @@ javaDownloadVersionSelect.addEventListener('change', () => {
 
 minecraft?.onJavaDownloadProgress?.((progress) => {
   if (javaFixActive) {
-    // 一键修复走首页状态条，设置面板不重复展示
+    // 一键修复同步首页提示，详细进度和取消操作保留在 Java 设置中。
     if (progress.taskId && progress.taskId !== javaFixTaskId) return;
-    if (progress.cancellable === false) homeCancelDownloadButton.hidden = true;
     if (progress.message) gameStatus.textContent = progress.message;
     const percent = Number.isFinite(progress.receivedBytes) && Number.isFinite(progress.totalBytes)
       && progress.totalBytes > 0
       ? Math.max(0, Math.min(99, Math.floor(progress.receivedBytes / progress.totalBytes * 100)))
       : null;
     launchHint.textContent = `Java ${javaFixMajorVersion} · ${percent === null ? '下载中' : `${percent}%`}`;
-    return;
   }
-  if (!javaDownloadActive) return;
-  if (progress.taskId && progress.taskId !== javaDownloadTaskId) return;
+  if (!javaDownloadActive && !javaFixActive) return;
+  if (progress.taskId && progress.taskId !== (javaFixActive ? javaFixTaskId : javaDownloadTaskId)) return;
+  if (progress.cancellable === false) javaDownloadCancelButton.disabled = true;
   javaDownloadHint.textContent = progress.message ?? '正在准备 Java 运行环境';
   const percent = renderProgressBar(javaDownloadProgress, progress.receivedBytes, progress.totalBytes);
   javaDownloadPercent.textContent = percent === null ? '—' : `${percent}%`;
@@ -981,6 +979,10 @@ javaDownloadStartButton.addEventListener('click', async () => {
 });
 
 javaDownloadCancelButton.addEventListener('click', async () => {
+  if (javaFixActive) {
+    await cancelJavaFixDownload();
+    return;
+  }
   if (!javaDownloadActive) return;
   javaDownloadCancelButton.disabled = true;
   try {
@@ -1118,6 +1120,7 @@ async function downloadJavaAndLaunch(majorVersion) {
     return;
   }
   javaFixActive = true;
+  javaRequirementRequest += 1;
   javaFixMajorVersion = majorVersion;
   javaFixTaskId = crypto.randomUUID();
   javaFixCancelRequested = false;
@@ -1126,8 +1129,12 @@ async function downloadJavaAndLaunch(majorVersion) {
   launchHint.textContent = `正在下载 Java ${majorVersion}`;
   gameStatus.textContent = `正在准备 Java ${majorVersion} 运行环境`;
   statusBadge.textContent = 'JAVA';
-  homeCancelDownloadButton.hidden = false;
-  homeCancelDownloadButton.disabled = false;
+  javaDownloadCancelButton.disabled = false;
+  javaDownloadVersionSelect.value = String(majorVersion);
+  javaDownloadProgress.hidden = false;
+  javaDownloadProgress.removeAttribute('value');
+  javaDownloadPercent.textContent = '—';
+  javaDownloadHint.textContent = `正在准备 Java ${majorVersion}`;
   renderJavaDownloadState();
   let launchAfterFix = false;
   try {
@@ -1141,9 +1148,15 @@ async function downloadJavaAndLaunch(majorVersion) {
     window.localStorage.setItem(JAVA_CHECK_SKIP_KEY, '1');
     showToast(`Java ${majorVersion} 已就绪，正在启动游戏`);
     gameStatus.textContent = `Java ${majorVersion} 已就绪，正在启动游戏`;
+    javaDownloadProgress.value = 100;
+    javaDownloadPercent.textContent = '100%';
+    javaDownloadHint.textContent = `Java ${majorVersion} 已安装`;
     launchAfterFix = true;
   } catch (error) {
     const cancelled = error?.code === 'TASK_CANCELLED' || error?.name === 'AbortError';
+    javaDownloadProgress.hidden = true;
+    javaDownloadPercent.textContent = '';
+    javaDownloadHint.textContent = cancelled ? '下载已取消' : readableError(error);
     showToast(cancelled ? '已取消 Java 下载，可再次启动游戏重试' : `Java 下载未完成：${readableError(error)}`, !cancelled);
     if (!cancelled) {
       showProblem(error, 'Java 下载未完成', { domain: 'java', retry: () => downloadJavaAndLaunch(majorVersion) });
@@ -1153,8 +1166,7 @@ async function downloadJavaAndLaunch(majorVersion) {
     javaFixTaskId = '';
     javaFixMajorVersion = undefined;
     javaFixCancelRequested = false;
-    homeCancelDownloadButton.hidden = true;
-    homeCancelDownloadButton.disabled = false;
+    javaDownloadCancelButton.disabled = false;
     statusBadge.textContent = 'READY';
     renderJavaDownloadState();
     updateLaunchButtonState();
@@ -1163,15 +1175,15 @@ async function downloadJavaAndLaunch(majorVersion) {
 }
 
 async function cancelJavaFixDownload() {
-  if (!javaFixActive || javaFixCancelRequested) return;
+  if (!javaFixActive || javaFixCancelRequested || javaDownloadCancelButton.disabled) return;
   javaFixCancelRequested = true;
-  homeCancelDownloadButton.disabled = true;
+  javaDownloadCancelButton.disabled = true;
   launchHint.textContent = '正在取消 Java 下载…';
   try {
     await minecraft.cancelJavaDownload();
   } catch (error) {
     javaFixCancelRequested = false;
-    homeCancelDownloadButton.disabled = false;
+    javaDownloadCancelButton.disabled = false;
     showProblem(error);
   }
 }
@@ -1300,7 +1312,7 @@ function getDownloadUi() {
       get downloadCancelRequested() { return downloadCancelRequested; }, set downloadCancelRequested(value) { downloadCancelRequested = value; },
       get activeDownloadLabel() { return activeDownloadLabel; }, set activeDownloadLabel(value) { activeDownloadLabel = value; },
       get launcherSettings() { return launcherSettings; }, set launcherSettings(value) { launcherSettings = value; }
-    }, sourceHint, cancelDownloadButton, homeCancelDownloadButton, taskButton, downloadStatus, downloadMessage, downloadStage, downloadProgress, downloadPercent, gameStatus, statusBadge, downloadSpeed, downloadEta, downloadSize, downloadFiles, renderProgressBar });
+    }, sourceHint, cancelDownloadButton, downloadStatus, downloadMessage, downloadStage, downloadProgress, downloadPercent, gameStatus, statusBadge, downloadSpeed, downloadEta, downloadSize, downloadFiles, renderProgressBar });
     },
     onError: (error) => showToast('任务进度：' + readableError(error), true)
   });
@@ -1339,7 +1351,7 @@ function getVersionCatalogUi() {
       get versionVerifyActive() { return versionVerifyActive; }, set versionVerifyActive(value) { versionVerifyActive = value; },
       get lastDownloadFailed() { return lastDownloadFailed; }, set lastDownloadFailed(value) { lastDownloadFailed = value; }
     },
-        document, minecraft, delay, fallbackLocalVersionResult, fallbackLoaderResult, fallbackVersionResult, loaderNames, versionSelect, versionCatalog, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter, versionEmpty, versionSelectionSummary, addFabricApiButton, refreshVersionsButton, downloadVersionButton, deleteVersionButton, clearVersionSelectionButton, gameStatus, statusBadge, activeGameProfiles, rememberedSelectedGame, rememberSelectedGame, gameProcessKey, updateLaunchButtonState, refreshJavaReadiness, versionTypeName, readableError, showToast, cancelFabricApiConfirmation,
+        document, minecraft, delay, fallbackLocalVersionResult, fallbackLoaderResult, fallbackVersionResult, loaderNames, versionSelect, versionCatalog, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter, versionEmpty, versionSelectionSummary, addFabricApiButton, refreshVersionsButton, downloadVersionButton, useVersionButton, deleteVersionButton, clearVersionSelectionButton, gameStatus, statusBadge, activeGameProfiles, rememberedSelectedGame, rememberSelectedGame, gameProcessKey, updateLaunchButtonState, refreshJavaReadiness, versionTypeName, readableError, showToast, cancelFabricApiConfirmation,
         beginRequest: (key) => getVersionCatalogUi().beginRequest(key),
         cancelRequest: (key) => getVersionCatalogUi().cancel(key),
         renderProfiles: () => renderLocalProfileOptions(),
@@ -1457,7 +1469,21 @@ async function requestFabricApiChoice(gameVersion, loaderVersion, token, options
 }
 
 async function installSelectedVersion() {
-  return installVersionSelection();
+  const loader = selectedLoaderVersion();
+  if (loader?.localUseOnly) return useSelectedInstalledVersion();
+  return installVersionSelection({ forceReinstall: loader?.installed === true });
+}
+
+function useSelectedInstalledVersion() {
+  const version = selectedRemoteVersion();
+  const loader = selectedLoaderVersion();
+  if (!version || !loader?.installed || versionDownloadActive || fabricApiConfirmationActive
+    || versionDeleteActive || versionVerifyActive) return;
+  const loaderType = loaderTypeSelect.value;
+  const label = loaderType === 'vanilla' ? `Minecraft ${version.id}`
+    : `Minecraft ${version.id} · ${loaderNames[loaderType]} ${loader.version}`;
+  useVersion(loader.profileId ?? version.id, label);
+  versionDialog.close();
 }
 
 async function addSelectedFabricApi() {
@@ -1465,11 +1491,12 @@ async function addSelectedFabricApi() {
   return installVersionSelection({ apiOnly: selectedLoaderVersion()?.installed === true });
 }
 
-async function installVersionSelection({ apiOnly = false } = {}) {
+async function installVersionSelection({ apiOnly = false, forceReinstall = false } = {}) {
   const version = selectedRemoteVersion();
   const loaderType = loaderTypeSelect.value;
   const loader = selectedLoaderVersion();
-  if (!version || !loader || versionDownloadActive || fabricApiConfirmationActive) {
+  if (!version || !loader || versionDownloadActive || fabricApiConfirmationActive
+    || versionDeleteActive || versionVerifyActive) {
     return;
   }
   if (apiOnly && (loaderType !== 'fabric' || !loader.installed || !loader.profileId)) return;
@@ -1478,18 +1505,19 @@ async function installVersionSelection({ apiOnly = false } = {}) {
     ? `Minecraft ${version.id}`
     : `Minecraft ${version.id} · ${loaderNames[loaderType]} ${loader.version}`;
 
-  if (loader.installed && !apiOnly) {
-    useVersion(loader.profileId ?? version.id, loaderLabel);
-    versionDialog.close();
-    return;
-  }
-
-  const expectedGameDirectory = currentGameDirectory;
+  const expectedGameDirectory = typeof currentGameDirectory === 'string' ? currentGameDirectory : '';
   const expectedProfileId = loader.profileId;
-  const directoryMode = launcherSettings.gameDirectoryMode;
-  const isolateProfiles = launcherSettings.isolateProfiles;
+  const repairExisting = !apiOnly && expectedProfileId && (version.localOnly || loader.localOnly) && minecraft?.repairVersion;
+  const retry = () => {
+    if (selectedRemoteVersion()?.id !== version.id || loaderTypeSelect.value !== loaderType
+      || selectedLoaderVersion()?.version !== loader.version || selectedLoaderVersion()?.profileId !== expectedProfileId
+      || currentGameDirectory !== expectedGameDirectory) return;
+    return installVersionSelection({ apiOnly, forceReinstall });
+  };
+  const directoryMode = typeof launcherSettings === 'object' ? launcherSettings.gameDirectoryMode : undefined;
+  const isolateProfiles = typeof launcherSettings === 'object' ? launcherSettings.isolateProfiles : undefined;
   let fabricApiVersionId;
-  if (loaderType === 'fabric') {
+  if (loaderType === 'fabric' && !repairExisting) {
     const token = ++fabricApiConfirmationToken;
     fabricApiConfirmationActive = true;
     updateVersionAction();
@@ -1498,14 +1526,14 @@ async function installVersionSelection({ apiOnly = false } = {}) {
       if (!choice || token !== fabricApiConfirmationToken || versionDownloadActive
         || selectedRemoteVersion()?.id !== version.id || loaderTypeSelect.value !== loaderType
         || selectedLoaderVersion()?.version !== loader.version
-        || (apiOnly && selectedLoaderVersion()?.profileId !== expectedProfileId)
+        || ((apiOnly || forceReinstall) && selectedLoaderVersion()?.profileId !== expectedProfileId)
         || currentGameDirectory !== expectedGameDirectory || launcherSettings.gameDirectoryMode !== directoryMode
         || launcherSettings.isolateProfiles !== isolateProfiles) return;
       fabricApiVersionId = choice.fabricApiVersionId;
       if (apiOnly && !fabricApiVersionId) return;
     } catch (error) {
       if (token === fabricApiConfirmationToken) showProblem(error, 'Fabric 安装尚未开始',
-        { retry: () => installVersionSelection({ apiOnly }) });
+        { retry });
       return;
     } finally {
       if (token === fabricApiConfirmationToken) {
@@ -1544,12 +1572,16 @@ async function installVersionSelection({ apiOnly = false } = {}) {
       result = await minecraft.installFabricApi({ taskId: activeTaskId, gameVersion: version.id,
         profileId: loader.profileId, fabricApiVersionId,
         ...(expectedGameDirectory ? { expectedGameDirectory } : {}) });
+    } else if (repairExisting) {
+      result = await minecraft.repairVersion(expectedProfileId, { taskId: activeTaskId,
+        ...(expectedGameDirectory ? { expectedGameDirectory } : {}) });
     } else if (minecraft?.installLoader) {
       result = await minecraft.installLoader({
         taskId: activeTaskId,
         gameVersion: version.id,
         loaderType,
         loaderVersion: loader.version,
+        ...(forceReinstall ? { forceReinstall: true } : {}),
         ...(expectedGameDirectory ? { expectedGameDirectory } : {}),
         ...(loaderType === 'fabric' ? { fabricApiVersionId } : {})
       });
@@ -1568,18 +1600,28 @@ async function installVersionSelection({ apiOnly = false } = {}) {
       result = { profileId: loaderType === 'vanilla' ? version.id : `${version.id}-${loaderType}-${loader.version}` };
     }
 
-    if (!apiOnly) version.installed = true;
+    if (!apiOnly && (!repairExisting || loaderType === 'vanilla')) {
+      version.installed = true;
+      version.complete = true;
+      version.localFilesPresent = true;
+    }
     loader.installed = true;
+    loader.repair = false;
     loader.profileId = result.profileId;
     renderVersionCatalog(version.id);
-    renderLoaderCatalog(loader.version);
+    renderLoaderCatalog();
     useVersion(result.profileId ?? version.id, loaderLabel);
     const apiLabel = result.fabricApi?.version ? ` + Fabric API ${result.fabricApi.version}` : '';
     updateDownloadProgress({ taskId: activeTaskId, phase: 'complete', message: apiOnly
       ? `Fabric API ${result.fabricApi?.version ?? ''} 已添加到 Minecraft ${version.id}`
-      : `${loaderLabel}${apiLabel} 安装完成` });
+      : repairExisting ? `${loaderLabel} 文件校验与补齐完成` : `${loaderLabel}${apiLabel} 安装完成` });
     if (result.fabricApi?.cleanupWarning) showToast(result.fabricApi.cleanupWarning, true);
     statusBadge.textContent = 'READY';
+    if (!apiOnly && minecraft?.listLocalVersions) {
+      void loadLocalProfiles(true).then(() => {
+        if (!versionDownloadActive && currentGameDirectory === expectedGameDirectory) renderVersionCatalog();
+      }).catch((error) => showToast(`已安装版本读取失败：${readableError(error)}`, true));
+    }
   } catch (error) {
     const message = readableError(error);
     const cancelled = error?.code === 'TASK_CANCELLED' || error?.name === 'AbortError' || message === '下载已取消';
@@ -1595,7 +1637,7 @@ async function installVersionSelection({ apiOnly = false } = {}) {
       lastDownloadFailed = true;
       showToast(`下载失败：${message}，可${apiOnly ? '重新添加 Fabric API' : '点击「重试」重新下载'}`, true);
       showProblem(error, apiOnly ? 'Fabric API 添加未完成' : '游戏安装未完成',
-        { retry: () => installVersionSelection({ apiOnly }) });
+        { retry });
     } else {
       showToast('已取消下载，可重新安装');
     }
@@ -1603,8 +1645,6 @@ async function installVersionSelection({ apiOnly = false } = {}) {
     versionDownloadActive = false;
     activeTaskId = '';
     downloadCancellable = true;
-    homeCancelDownloadButton.hidden = true;
-    taskButton.hidden = true;
     homeStatus.hidden = false;
     downloadCancelRequested = false;
     cancelDownloadButton.hidden = true;
@@ -1649,11 +1689,19 @@ async function deleteSelectedVersion() {
       await delay(180);
     }
 
+    // A local profile scan may still be finishing while the delete request is
+    // in flight. Invalidate that result before changing the in-memory list so
+    // a late response cannot put the deleted profile back into the catalog.
+    localProfilesLoadToken += 1;
     localProfiles = localProfiles.filter((profile) => profile.profileId !== profileId);
     if (loader.localOnly) loaderVersions = loaderVersions.filter((item) => item !== loader);
     loader.installed = false;
     loader.profileId = undefined;
-    if (loaderType === 'vanilla') version.installed = false;
+    if (loaderType === 'vanilla') {
+      version.installed = false;
+      version.complete = false;
+      version.localFilesPresent = false;
+    }
     const activeOption = [...versionSelect.options].find((option) => option.value === profileId);
     activeOption?.remove();
     if (!versionSelect.value) {
@@ -1662,7 +1710,8 @@ async function deleteSelectedVersion() {
       updateLaunchButtonState();
     }
     renderVersionCatalog(version.id);
-    renderLoaderCatalog(loader.version);
+    if (loader.localUseOnly && loaderType === 'neoforge') void loadLoaderCatalog();
+    else renderLoaderCatalog(loader.version);
     gameStatus.textContent = `${displayName} 已删除`;
     statusBadge.textContent = 'READY';
     showToast('版本已移到系统回收站');
@@ -1739,14 +1788,6 @@ function openActiveTask() {
   if (!versionDialog.open) versionDialog.showModal();
   downloadStatus.scrollIntoView?.({ block: 'nearest' });
 }
-taskButton.addEventListener('click', openActiveTask);
-homeCancelDownloadButton.addEventListener('click', () => {
-  if (javaFixActive) {
-    void cancelJavaFixDownload();
-    return;
-  }
-  cancelDownloadButton.click();
-});
 retryTaskButton.addEventListener('click', () => { void withModpackUi((ui) => ui.retry()); });
 
 addOfflineButton.addEventListener('click', addOfflineAccount);
@@ -1962,6 +2003,7 @@ refreshVersionsButton.addEventListener('click', () => loadVersionCatalog(true));
 deleteVersionButton.addEventListener('click', deleteSelectedVersion);
 clearVersionSelectionButton.addEventListener('click', clearVersionSelection);
 downloadVersionButton.addEventListener('click', installSelectedVersion);
+useVersionButton.addEventListener('click', useSelectedInstalledVersion);
 addFabricApiButton.addEventListener('click', addSelectedFabricApi);
 cancelDownloadButton.addEventListener('click', async () => {
   if (!versionDownloadActive || downloadCancelRequested || !downloadCancellable) return;
@@ -1971,7 +2013,6 @@ cancelDownloadButton.addEventListener('click', async () => {
   const previousBadge = statusBadge.textContent;
   downloadCancelRequested = true;
   cancelDownloadButton.disabled = true;
-  homeCancelDownloadButton.disabled = true;
   downloadMessage.textContent = '正在取消下载并清理临时文件…';
   statusBadge.textContent = 'CANCEL';
   try {
@@ -1981,15 +2022,12 @@ cancelDownloadButton.addEventListener('click', async () => {
       downloadCancelRequested = false;
       downloadCancellable = !result.committing;
       cancelDownloadButton.disabled = Boolean(result.committing);
-      homeCancelDownloadButton.hidden = Boolean(result.committing);
-      homeCancelDownloadButton.disabled = Boolean(result.committing);
       downloadMessage.textContent = result.committing ? '正在保存实例，完成后即可使用' : '任务正在结束，请稍候…';
     }
   } catch (error) {
     if (!currentTask()) return;
     downloadCancelRequested = false;
     cancelDownloadButton.disabled = false;
-    homeCancelDownloadButton.disabled = false;
     downloadMessage.textContent = previousMessage;
     statusBadge.textContent = previousBadge;
     showProblem(error);
@@ -2123,10 +2161,8 @@ async function withModpackUi(callback) {
       statusBadge, updateDownloadProgress, updateVersionAction, delay, loadLocalProfiles,
       useVersion, readableError, confirmPack: confirmModpack, newTaskId: () => crypto.randomUUID(),
       openTask: openActiveTask, openExternal: (url) => environment?.shell?.openExternal(url),
-      updateTaskEntry: ({ visible, retry }) => {
-        taskButton.hidden = !visible;
+      updateTaskEntry: ({ retry }) => {
         retryTaskButton.hidden = !retry;
-        homeCancelDownloadButton.hidden = !versionDownloadActive || !downloadCancellable;
       }, elements: {
         recoveryPanel: document.querySelector('#modpackRecoveryPanel'),
         recoveryTitle: document.querySelector('#modpackRecoveryTitle'),

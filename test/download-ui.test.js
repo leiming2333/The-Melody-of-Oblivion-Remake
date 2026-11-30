@@ -6,8 +6,8 @@ function fixture() {
   const state = { activeTaskId: 'install-current', versionDownloadActive: true, downloadCancellable: true,
     downloadCancelRequested: false, activeDownloadLabel: 'Minecraft 1.21.1',
     launcherSettings: { downloadConcurrency: 8 } };
-  const elements = Object.fromEntries(['sourceHint', 'cancelDownloadButton', 'homeCancelDownloadButton',
-    'taskButton', 'downloadStatus', 'downloadMessage', 'downloadStage', 'downloadProgress',
+  const elements = Object.fromEntries(['sourceHint', 'cancelDownloadButton',
+    'downloadStatus', 'downloadMessage', 'downloadStage', 'downloadProgress',
     'downloadPercent', 'gameStatus', 'statusBadge', 'downloadSpeed', 'downloadEta', 'downloadSize', 'downloadFiles']
     .map(name => [name, { textContent: '', hidden: false, disabled: false }]));
   const ui = createDownloadUi({ state, ...elements,
@@ -90,7 +90,6 @@ test('late task events and ordinary progress cannot replace pending cancellation
   f.ui.updateDownloadProgress({ phase: 'committing-instance', cancellable: false });
   f.ui.updateDownloadProgress({ phase: 'downloading', cancellable: true });
   assert.equal(f.elements.cancelDownloadButton.disabled, true);
-  assert.equal(f.elements.homeCancelDownloadButton.hidden, true);
   f.state.downloadCancelRequested = true;
   f.elements.downloadMessage.textContent = '正在取消下载';
   f.ui.updateDownloadProgress({ phase: 'downloading', message: 'Late packet' });

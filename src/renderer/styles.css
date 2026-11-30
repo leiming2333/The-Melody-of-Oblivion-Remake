@@ -756,8 +756,6 @@ textarea {
 }
 
 .deck-status #gameStatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.deck-status button { flex-shrink: 0; padding: 3px; font-size: 10px; }
-.deck-status button[hidden] { display: none; }
 
 .status-light {
   width: 7px;
@@ -1897,7 +1895,7 @@ dialog ::-webkit-scrollbar-thumb {
   min-width: 0;
 }
 
-#addFabricApiButton {
+.version-selection-detail button {
   flex-shrink: 0;
   min-height: 32px;
   margin-top: 8px;
@@ -1907,8 +1905,8 @@ dialog ::-webkit-scrollbar-thumb {
   font-size: 10px;
 }
 
-#addFabricApiButton[hidden] { display: none; }
-#addFabricApiButton:disabled { opacity: 0.42; cursor: not-allowed; }
+.version-selection-detail button[hidden] { display: none; }
+.version-selection-detail button:disabled { opacity: 0.42; cursor: not-allowed; }
 
 .download-status {
   flex-shrink: 0;

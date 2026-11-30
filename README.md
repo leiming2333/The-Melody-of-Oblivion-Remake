@@ -14,7 +14,7 @@
 [![Electron](https://img.shields.io/badge/Electron-43.4.1-9feaf9.svg)](https://www.electronjs.org/)
 [![Minecraft](https://img.shields.io/badge/Minecraft-Java_Edition-62b74a.svg)](https://www.minecraft.net/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#平台支持与使用前提)
-[![Source](https://img.shields.io/badge/Source-v2.2.0-red.svg)](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake)
+[![Source](https://img.shields.io/badge/Source-v2.3.0-red.svg)](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake)
 </div>
 
 > [!IMPORTANT]
@@ -39,14 +39,14 @@
 - **启动准备**：先检查核心静态资源，通过后进入主页；设置、账户、本地游戏列表和 Java 各自后台加载，单个模块失败或无响应不会阻止主页开放。核心资源错误可查看详情并重试，其他错误由对应模块提示。
 - **模块隔离**：下载、加载器、Java、账户、设置、更新、日志等业务分别运行于独立后台进程。Forge 安装使用专用进程，取消或退出时等待 Java 子进程清理；共享游戏文件仍保留必要的写入互斥，详见[模块隔离说明](docs/module-isolation.md)。
 - **游戏版本**：浏览 Mojang 版本清单，按正式版、快照、已安装或远古版本筛选；搜索优先显示精确版本与同系列结果，标出最新版本及待修复文件。支持下载原版、验证文件，并将可移除的配置移动到回收站；后台刷新保留当前选择，安装期间锁定目标。
-- **模组加载器**：通过统一流程查询并安装 Fabric、Forge、NeoForge 与 Quilt。新装 Fabric 时可选择兼容的 Fabric API，也可跳过；已安装的普通 Fabric 配置可通过「添加 Fabric API」选择版本并单独补装，无需重装加载器，此入口不用于整合包实例。API 经摘要校验后写入该配置实际使用的 `mods` 目录；发现冲突文件时提示处理，不覆盖已有 Mod。
+- **模组加载器**：通过统一流程查询并安装 Fabric、Forge、NeoForge 与 Quilt。新装 Fabric 时可选择兼容的 Fabric API，也可跳过；已安装的普通 Fabric 配置可通过「添加 Fabric API」选择版本并单独补装，无需重装加载器，此入口不用于整合包实例。API 经摘要校验后写入该配置实际使用的 `mods` 目录；发现冲突文件时提示处理，不覆盖已有 Mod。Forge / NeoForge 的镜像优先与校验规则见[安装与排障说明](docs/loader-installation.md)。
 - **可靠下载**：在 Mojang 官方源与 BMCLAPI 之间选择；自动模式会测速；支持任务并发、大文件 HTTP Range 分段、SHA-1 校验、取消下载及失败后切换来源重试。任务面板显示体积、文件数、速度及剩余时间，区分下载、校验、安装与等待补齐等阶段；小窗口中进度和操作按钮保持可见。
 - **账户系统**：支持 Microsoft 设备代码登录、离线账户及 LittleSkin Yggdrasil；启动前刷新在线凭据，并阻止令牌进入渲染进程。LittleSkin 皮肤同步失败不影响已成功的登录。
 - **Java 管理**：匹配游戏所需的 Java 主版本，检测系统安装与启动器托管环境。首页启动按钮实时显示所选版本的 Java 就绪状态；启动时缺少所需 Java 会提供一键下载并自动重试，也可在 Java 路径设置旁手动下载 Java 8、16、17、21 或 25（支持进度与取消；优先 Azul JRE，失败后切换 Adoptium，使用并行下载与 SHA-256 校验）。
 - **启动核心**：处理版本继承、平台规则、参数与类路径、本地库安全解压、Java 进程启动及状态报告。LittleSkin 账户会自动准备经过 SHA-256 校验的 authlib-injector。
 - **整合包**：检查并安装 Modrinth `.mrpack` 与 CurseForge `.zip`，使用独立实例目录并支持 overrides、Fabric、Forge、NeoForge 与 Quilt。导入确认显示游戏、加载器和文件数，可选文件默认不安装；可选文件的远端解析或下载失败仅警告，必需文件失败可重试；磁盘、权限或安全检查错误会中止安装。CurseForge 受限文件可从官方页面下载后选择本地文件，通过可信摘要校验再继续安装。
 - **启动器更新**：启动时检测 GitHub Releases 新版本；提供三档更新策略（自动下载 / 仅提示 / 从不检查），发现新版本与更新就绪时发送系统通知，设置页可查看 Release 更新日志。更新前对 Blob、GitHub 镜像和官方源做小流量并行测速；大文件支持四段并发，切源时复用本次下载已完成的分段，不支持 Range 时回退单流。最近 3 个稳定版本存在时优先下载 bsdiff + Zstandard 增量补丁，校验旧文件与补丁后还原，再校验完整目标文件大小和官方 SHA-256；补丁优先从 R2 镜像读取，缺失或失败时回退 GitHub/镜像；补丁缺失、过期、损坏或当前文件被修改时自动回退完整包。macOS 保留一份已验证的官方 ZIP 作为补丁基线。低速判断参考实测结果，文件大小或 SHA-256 不匹配会清除分段并尝试其他源，通过校验后才可安装。旧版布尔更新设置会自动迁移为新策略，详见 [增量更新](docs/patch-updates.md)。
-- **桌面界面**：支持调整大小与最大化的无边框 Electron 窗口，默认 760×466、最小 680×417，覆盖版本、账户、下载、启动及设置流程。首页可重新打开后台任务，问题对话框提供重试和复制脱敏详情；关闭弹窗继续任务，取消按钮停止任务，最终提交期间禁用取消。
+- **桌面界面**：固定为 760×466 的无边框 Electron 窗口，覆盖版本、账户、下载、启动及设置流程。通过「切换版本」重新查看后台安装任务，问题对话框提供重试和复制脱敏详情；关闭弹窗继续任务，面板内的取消按钮停止任务，最终提交期间禁用取消。
 
 ### 下载源覆盖
 

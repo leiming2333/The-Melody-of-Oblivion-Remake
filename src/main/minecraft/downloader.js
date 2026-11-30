@@ -47,6 +47,9 @@ function sourceDetailsFromUrl(url) {
     } else if (hostname.endsWith('mcimirror.top')) {
       sourceId = 'mcim';
       sourceLabel = 'MCIM 镜像';
+    } else if (hostname === 'neoforged.forgecdn.net') {
+      sourceId = 'neoforge-cdn';
+      sourceLabel = 'NeoForge CDN';
     }
   } catch {}
   return {
@@ -150,7 +153,7 @@ function mirrorHostname(url) {
   try {
     const hostname = new URL(url).hostname.toLowerCase();
     return hostname.includes('bmclapi') || hostname.endsWith('bangbang93.com')
-      || hostname.endsWith('littleservice.cn')
+      || hostname.endsWith('littleservice.cn') || hostname === 'neoforged.forgecdn.net'
       ? hostname
       : undefined;
   } catch {
@@ -415,7 +418,7 @@ function createDownloadSegments(
   }).filter((segment) => segment.start <= segment.end);
 }
 
-async function supportsRangeDownloads(url, totalSize, signal, validateRedirect) {
+async function probeRangeDownload(url, signal, validateRedirect) {
   throwIfAborted(signal);
   try {
     const response = await fetchWithTimeout(url, {
@@ -426,14 +429,25 @@ async function supportsRangeDownloads(url, totalSize, signal, validateRedirect) 
       signal,
       validateRedirect
     }, 20000);
-    const contentRange = response.headers.get('content-range') ?? '';
-    const supported = response.status === 206 && contentRange.endsWith(`/${totalSize}`);
+    const range = /^bytes 0-0\/([1-9]\d*)$/i.exec(response.headers.get('content-range') ?? '');
+    const rangeSize = range ? Number(range[1]) : undefined;
+    const contentLength = Number(response.headers.get('content-length'));
+    const encoding = response.headers.get('content-encoding')?.trim().toLowerCase();
+    const rangeSupported = response.status === 206 && Number.isSafeInteger(rangeSize) && rangeSize > 0;
+    const size = rangeSupported ? rangeSize
+      : response.status === 200 && Number.isSafeInteger(contentLength) && contentLength > 0
+        && (!encoding || encoding === 'identity') ? contentLength : undefined;
     if (response.body) await response.body.cancel().catch(() => {});
-    return supported;
+    return { size, rangeSupported };
   } catch (error) {
     if (isAbortError(error, signal)) throw createAbortError();
-    return false;
+    return { rangeSupported: false };
   }
+}
+
+async function supportsRangeDownloads(url, totalSize, signal, validateRedirect) {
+  const probe = await probeRangeDownload(url, signal, validateRedirect);
+  return probe.rangeSupported && probe.size === totalSize;
 }
 
 async function downloadSegment(url, segment, destination, signal, onChunk, validateRedirect) {
@@ -464,12 +478,13 @@ async function downloadSegment(url, segment, destination, signal, onChunk, valid
 }
 
 async function downloadFileSegmented(url, temporary, task) {
-  // 镜像按单 IP 限制总吞吐，额外分段不提速，反而放大并发连接数、更容易触发封禁。
+  // 限制镜像分段数，避免文件池与分段叠加后产生过多连接。
   const segmentConcurrency = mirrorHostname(url)
     ? Math.min(task.segmentConcurrency ?? DEFAULT_SEGMENT_CONCURRENCY, MIRROR_SEGMENT_CONCURRENCY)
     : task.segmentConcurrency;
   const segments = createDownloadSegments(task.size, segmentConcurrency);
-  if (segments.length < 2 || !(await supportsRangeDownloads(url, task.size, task.signal, task.validateRedirect))) {
+  if (segments.length < 2 || task.rangeSupported === false
+      || (task.rangeSupported !== true && !(await supportsRangeDownloads(url, task.size, task.signal, task.validateRedirect)))) {
     return undefined;
   }
 
@@ -505,7 +520,7 @@ async function downloadFileSegmented(url, temporary, task) {
 
 async function downloadFile(task) {
   throwIfAborted(task.signal);
-  if (await fileMatches(task.destination, task)) {
+  if (!task.force && await fileMatches(task.destination, task)) {
     const bytes = Number.isFinite(task.size)
       ? task.size
       : (await fsPromises.stat(task.destination)).size;
@@ -543,11 +558,19 @@ async function downloadFile(task) {
     try {
       throwIfAborted(task.signal);
       await fsPromises.rm(temporary, { force: true });
+      let transferTask = task;
+      if (task.probeSize && !Number.isFinite(task.size)) {
+        const probe = await probeRangeDownload(url, attemptSignal, task.validateRedirect);
+        if (probe.size) {
+          transferTask = { ...task, size: probe.size, rangeSupported: probe.rangeSupported };
+          task.onTotalBytes?.(probe.size);
+        }
+      }
       let segmentResult;
-      if (Number.isFinite(task.size) && task.size >= SEGMENT_THRESHOLD_BYTES) {
+      if (Number.isFinite(transferTask.size) && transferTask.size >= SEGMENT_THRESHOLD_BYTES) {
         try {
           segmentResult = await downloadFileSegmented(url, temporary, {
-            ...task,
+            ...transferTask,
             signal: attemptSignal,
             onChunk: (length) => monitor.addBytes(length),
             onTransferComplete: () => monitor.pause()
@@ -587,7 +610,7 @@ async function downloadFile(task) {
 
       monitor.pause();
       throwIfAborted(task.signal);
-      if (!(await fileMatches(temporary, task))) {
+      if (!(await fileMatches(temporary, transferTask))) {
         throw new Error('文件校验失败');
       }
 
@@ -1339,7 +1362,22 @@ class MinecraftDownloader {
     }
 
     tasks.push(...libraryTasks(metadata, this.gameDirectory, this.sourceManager, preferredSourceId));
-    tasks.push(...assetTasks(assetIndex, this.gameDirectory, this.sourceManager, preferredSourceId));
+    let assetSourceId = preferredSourceId;
+    // Client files and assets use different CDN routes. Measure a real asset
+    // rather than applying the client benchmark to thousands of resource files.
+    const assetSample = Object.values(assetIndex.objects ?? {}).reduce((largest, asset) =>
+      asset.size >= SEGMENT_THRESHOLD_BYTES && (!largest || asset.size > largest.size) ? asset : largest, undefined);
+    if (this.sourceManager.downloadPreference === 'auto' && assetSample
+        && typeof this.sourceManager.selectAssetSource === 'function') {
+      onProgress({ phase: 'benchmarking', message: '正在测试资源文件下载线路…', versionId });
+      const assetSource = await this.sourceManager.selectAssetSource({ hash: assetSample.hash, signal });
+      throwIfAborted(signal);
+      assetSourceId = assetSource.id;
+      onProgress({ phase: 'preparing', message: `资源文件使用 ${assetSource.label ?? assetSourceId} 下载`,
+        versionId, source: assetSourceId, sourceLabel: assetSource.label,
+        sourceThroughput: assetSource.throughput, sourcePreference: 'auto' });
+    }
+    tasks.push(...assetTasks(assetIndex, this.gameDirectory, this.sourceManager, assetSourceId));
 
     const downloadTasks = deduplicateTasks(tasks);
     const progressTracker = createDownloadProgressTracker({

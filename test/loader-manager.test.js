@@ -4,12 +4,18 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { MinecraftLoaderManager, loaderArtifact, loaderProfileCandidates } = require('../src/main/minecraft/loader-manager');
+const { MinecraftLoaderManager, loaderArtifact, loaderProfileCandidates, neoForgeLoaderVersions,
+  isNeoForgeUnsupportedGameVersion } = require('../src/main/minecraft/loader-manager');
 const { ensureLauncherProfiles, fetchTrustedInstallerChecksum } = require('../src/main/minecraft/installer-support');
 const { ManagedJavaRuntime } = require('../src/main/minecraft/managed-java-runtime');
 const { findJavaExecutable } = require('../src/main/minecraft/java-runtime');
 const { MinecraftSourceManager } = require('../src/main/minecraft/source-manager');
+const { writeInstallationMarker } = require('../src/main/minecraft/downloader');
 const { zip } = require('./helpers/zip-fixture');
+
+function mavenMetadata(versions) {
+  return `<metadata><versioning><versions>${versions.map((version) => `<version>${version}</version>`).join('')}</versions></versioning></metadata>`;
+}
 
 for (const preference of ['auto', 'official']) {
   test(`loader metadata body remains covered by timeout (${preference})`, async (t) => {
@@ -45,15 +51,16 @@ test('loader version validation forwards cancellation to metadata fetching', asy
   assert.equal(manager.cache.size, 0);
 });
 
-test('NeoForge lists the correct Maven series for Minecraft 1.21 and newer version formats', async (t) => {
+test('NeoForge lists the correct Maven series for Minecraft 1.20.2, 1.21 and newer version formats', async (t) => {
   const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
-  const artifactVersions = ['21.0.167', '21.0.165-beta', '21.1.243', '26.2.0.1-beta'];
+  const artifactVersions = ['20.2.93', '20.2.85-beta', '20.3.1-beta', '21.0.167', '21.0.165-beta', '21.1.243', '26.2.0.1-beta'];
   t.mock.method(manager, 'installedProfileIds', async () => new Set());
-  t.mock.method(manager, 'fetchMetadata', async () => ({
-    data: `<versions>${artifactVersions.map((version) => `<version>${version}</version>`).join('')}</versions>`,
-    source: { id: 'official' }
+  t.mock.method(manager, 'fetchMetadata', async (candidates, parser) => ({
+    data: await parser(new Response(mavenMetadata(artifactVersions)), candidates[0]),
+    source: candidates[0].source
   }));
   for (const [gameVersion, expected] of [
+    ['1.20.2', ['20.2.93', '20.2.85-beta']],
     ['1.21', ['21.0.167', '21.0.165-beta']],
     ['1.21.0', ['21.0.167', '21.0.165-beta']],
     ['1.21.1', ['21.1.243']],
@@ -64,6 +71,119 @@ test('NeoForge lists the correct Maven series for Minecraft 1.21 and newer versi
   }
 });
 
+for (const [description, response] of [
+  ['an empty response', ''],
+  ['an HTML error page', '<html>temporary gateway error</html>'],
+  ['malformed metadata', '<versions><version>20.2.93</version></versions>'],
+  ['metadata missing the requested series', mavenMetadata(['21.1.243'])]
+]) {
+  test(`a fast NeoForge source returning ${description} cannot hide Minecraft 1.20.2 from another source`, async (t) => {
+    const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
+    t.mock.method(manager, 'installedProfileIds', async () => new Set());
+    let finishMirror, mirrorSignal, settled = false;
+    t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+      if (!String(url).includes('bmclapi')) return new Response(response);
+      mirrorSignal = signal;
+      return new Promise((resolve) => { finishMirror = () => resolve(new Response(mavenMetadata(['20.2.93']))); });
+    });
+    const pending = manager.listLoaderVersions('1.20.2', 'neoforge').finally(() => { settled = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false, 'the unusable fast response must not become an empty cached result');
+    assert.equal(mirrorSignal.aborted, false, 'a usable fallback remains active');
+    finishMirror();
+    const result = await pending;
+    assert.equal(result.source.id, 'bmclapi');
+    assert.deepEqual(result.versions.map((entry) => entry.version), ['20.2.93']);
+    assert.equal(manager.cache.get('neoforge:1.20.2').result.versions.length, 1);
+  });
+}
+
+for (const preference of ['official', 'bmclapi']) {
+  test(`NeoForge uses a healthy ${preference} catalog without requesting another source`, async (t) => {
+    const sourceManager = new MinecraftSourceManager();
+    sourceManager.setDownloadPreference(preference);
+    const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager });
+    t.mock.method(manager, 'installedProfileIds', async () => new Set());
+    const requested = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      requested.push(String(url));
+      return new Response(mavenMetadata(['20.2.93']));
+    });
+    const result = await manager.listLoaderVersions('1.20.2', 'neoforge');
+    assert.equal(result.source.id, preference);
+    assert.equal(requested.length, 1);
+    assert.equal(new URL(requested[0]).hostname, preference === 'official' ? 'maven.neoforged.net' : 'bmclapi2.bangbang93.com');
+  });
+
+  test(`NeoForge preserves ${preference} preference and falls back when its metadata lacks the requested series`, async (t) => {
+    const sourceManager = new MinecraftSourceManager();
+    sourceManager.setDownloadPreference(preference);
+    const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager });
+    t.mock.method(manager, 'installedProfileIds', async () => new Set());
+    const requested = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      requested.push(String(url));
+      return new Response(mavenMetadata(requested.length === 1 ? ['21.1.243'] : ['20.2.93']));
+    });
+    const result = await manager.listLoaderVersions('1.20.2', 'neoforge');
+    assert.equal(requested.length, 2);
+    assert.equal(new URL(requested[0]).hostname, preference === 'official' ? 'maven.neoforged.net' : 'bmclapi2.bangbang93.com');
+    assert.ok(requested.every((url) => url.endsWith('/net/neoforged/neoforge/maven-metadata.xml')));
+    assert.equal(result.source.id, preference === 'official' ? 'bmclapi' : 'official');
+    assert.deepEqual(result.versions.map((entry) => entry.version), ['20.2.93']);
+  });
+}
+
+test('NeoForge returns an empty catalog only when every source has valid metadata without the requested series', async (t) => {
+  const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
+  t.mock.method(manager, 'installedProfileIds', async () => new Set());
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requested.push(String(url));
+    return new Response(mavenMetadata(['20.2.93', '21.1.243']));
+  });
+  const result = await manager.listLoaderVersions('1.20.3', 'neoforge');
+  assert.deepEqual(result.versions, []);
+  assert.equal(result.source.id, 'official');
+  assert.equal(requested.length, 2);
+  assert.deepEqual((await manager.listLoaderVersions('1.20.3', 'neoforge')).versions, []);
+  assert.equal(requested.length, 2, 'an agreed unsupported result can be reused');
+});
+
+for (const response of ['<html>temporary gateway error</html>', mavenMetadata(['21.1.243'])]) {
+  test(`an unavailable NeoForge fallback cannot turn ${response.startsWith('<html>') ? 'invalid metadata' : 'a missing series'} into cached unsupported state`, async (t) => {
+    const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
+    t.mock.method(manager, 'installedProfileIds', async () => new Set());
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      if (String(url).includes('bmclapi')) throw new TypeError('fetch failed');
+      return new Response(response);
+    });
+    await assert.rejects(manager.listLoaderVersions('1.20.2', 'neoforge'), /加载器版本获取失败/);
+    assert.equal(manager.cache.size, 0);
+  });
+}
+
+test('cancelling NeoForge metadata fallback does not return or cache an unsupported catalog', async (t) => {
+  const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
+  const controller = new AbortController();
+  t.mock.method(manager, 'installedProfileIds', async () => new Set());
+  let mirrorStarted;
+  const started = new Promise((resolve) => { mirrorStarted = resolve; });
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    if (!String(url).includes('bmclapi')) return new Response(mavenMetadata(['21.1.243']));
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      mirrorStarted();
+    });
+  });
+  const pending = manager.listLoaderVersions('1.20.2', 'neoforge', { signal: controller.signal });
+  const rejected = assert.rejects(pending, { name: 'AbortError' });
+  await started;
+  controller.abort();
+  await rejected;
+  assert.equal(manager.cache.size, 0);
+});
+
 async function writeJson(filePath, value) {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, JSON.stringify(value));
@@ -71,6 +191,7 @@ async function writeJson(filePath, value) {
 
 async function installerFixture(t, {
   loaderType = 'forge',
+  downloadPreference = 'official',
   javaVersion = 21,
   systemVersions = new Map(),
   managed = false,
@@ -123,16 +244,20 @@ async function installerFixture(t, {
     return new Response(installerContents);
   });
   const installerExecutables = [];
+  const sourceManager = new MinecraftSourceManager();
+  sourceManager.setDownloadPreference(downloadPreference);
   const manager = new MinecraftLoaderManager({
     gameDirectory,
-    sourceManager: new MinecraftSourceManager(),
+    sourceManager,
     javaRuntime,
     downloader: {
       installVersion: async () => {
-        await writeJson(path.join(gameDirectory, 'versions', gameVersion, `${gameVersion}.json`), {
+        const destination = path.join(gameDirectory, 'versions', gameVersion, `${gameVersion}.json`);
+        await writeJson(destination, {
           id: gameVersion,
           ...(javaVersion === 8 ? {} : { javaVersion: { majorVersion: javaVersion } })
         });
+        await writeInstallationMarker(gameDirectory, gameVersion, [{ destination }]);
         return { source: 'official' };
       }
     },
@@ -163,6 +288,131 @@ async function installerFixture(t, {
       path.basename(loaderArtifact(loaderType, gameVersion, loaderVersion).path))
   };
 }
+
+for (const downloadPreference of ['auto', 'bmclapi']) {
+  test(`NeoForge ${downloadPreference} installs from the mirror without requesting official checksums`, async (t) => {
+    const fixture = await installerFixture(t, { loaderType: 'neoforge', downloadPreference, managed: true });
+    const requested = [];
+    const ranges = [];
+    t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+      const value = String(url);
+      requested.push(value);
+      ranges.push(headers.Range);
+      assert.equal(new URL(value).hostname, 'bmclapi2.bangbang93.com', 'an unreachable official host is not needed');
+      assert.ok(value.endsWith('-installer.jar'), 'no remote checksum sidecar is requested');
+      return new Response(fixture.installerContents);
+    });
+    const result = await fixture.manager.installLoader(fixture.request);
+    assert.equal(result.profileId, fixture.profileId);
+    assert.equal(requested.length, 2, 'one size probe and one archive download when Range is unsupported');
+    assert.deepEqual(ranges, ['bytes=0-0', undefined]);
+    assert.deepEqual(fixture.installerExecutables, [fixture.managedExecutable]);
+  });
+}
+
+test('a failed mirror installer download fetches an official checksum before falling back to official bytes', async (t) => {
+  const fixture = await installerFixture(t, { loaderType: 'neoforge', downloadPreference: 'auto', managed: true });
+  const officialUrl = loaderArtifact('neoforge', fixture.request.gameVersion, fixture.request.loaderVersion).officialUrl;
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const value = String(url);
+    requested.push(value);
+    if (['bmclapi2.bangbang93.com', 'neoforged.forgecdn.net'].includes(new URL(value).hostname)) {
+      return new Response('', { status: 503 });
+    }
+    if (value === `${officialUrl}.sha256`) {
+      return new Response(crypto.createHash('sha256').update(fixture.installerContents).digest('hex'));
+    }
+    assert.equal(value, officialUrl);
+    return new Response(fixture.installerContents);
+  });
+  const result = await fixture.manager.installLoader(fixture.request);
+  assert.equal(result.profileId, fixture.profileId);
+  assert.equal(new URL(requested[0]).hostname, 'bmclapi2.bangbang93.com');
+  const cdnAttempt = requested.findIndex(url => new URL(url).hostname === 'neoforged.forgecdn.net');
+  assert.ok(cdnAttempt > 0 && cdnAttempt < requested.indexOf(`${officialUrl}.sha256`));
+  assert.ok(requested.indexOf(`${officialUrl}.sha256`) > 0);
+  assert.ok(requested.indexOf(officialUrl) > requested.indexOf(`${officialUrl}.sha256`));
+  assert.deepEqual(fixture.installerExecutables, [fixture.managedExecutable]);
+});
+
+test('mirror installation downloads a fresh archive instead of trusting a nonempty old installer cache', async (t) => {
+  const fixture = await installerFixture(t, { downloadPreference: 'bmclapi', managed: true });
+  const oldContents = zip([['install_profile.json', JSON.stringify({ libraries: [], oldCache: true })]]);
+  await fs.mkdir(path.dirname(fixture.installerPath), { recursive: true });
+  await fs.writeFile(fixture.installerPath, oldContents);
+  const requested = [];
+  const ranges = [];
+  t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    requested.push(String(url));
+    ranges.push(headers.Range);
+    assert.equal(new URL(url).hostname, 'bmclapi2.bangbang93.com');
+    return new Response(fixture.installerContents);
+  });
+  await fixture.manager.installLoader(fixture.request);
+  assert.equal(requested.length, 2, 'one size probe and one fresh archive download');
+  assert.deepEqual(ranges, ['bytes=0-0', undefined]);
+  assert.deepEqual(await fs.readFile(fixture.installerPath), fixture.installerContents);
+  assert.deepEqual(fixture.installerExecutables, [fixture.managedExecutable]);
+});
+
+for (const [label, contents] of [
+  ['HTML error page', Buffer.from('<html><body>upstream unavailable</body></html>')],
+  ['truncated ZIP', Buffer.from('PK\x03\x04truncated installer')]
+]) {
+  test(`mirror ${label} is never executed as an installer`, async (t) => {
+    const fixture = await installerFixture(t, { downloadPreference: 'auto', managed: true });
+    const requested = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const value = String(url);
+      requested.push(value);
+      if (value.endsWith('.sha256')) return new Response(crypto.createHash('sha256').update(contents).digest('hex'));
+      if (value.endsWith('.sha1')) return new Response(crypto.createHash('sha1').update(contents).digest('hex'));
+      return new Response(contents);
+    });
+    await assert.rejects(fixture.manager.installLoader(fixture.request));
+    assert.equal(new URL(requested[0]).hostname, 'bmclapi2.bangbang93.com');
+    assert.deepEqual(fixture.installerExecutables, []);
+    await assert.rejects(fs.access(path.join(fixture.gameDirectory, 'versions', fixture.profileId, '.melody-installed.json')), { code: 'ENOENT' });
+  });
+}
+
+test('a mirror installer changed during Java detection fails its final local SHA-256 check', async (t) => {
+  const fixture = await installerFixture(t, { downloadPreference: 'auto', managed: true });
+  const originalResolve = fixture.manager.javaRuntime.resolve.bind(fixture.manager.javaRuntime);
+  fixture.manager.javaRuntime.resolve = async (...args) => {
+    const result = await originalResolve(...args);
+    await fs.writeFile(fixture.installerPath, 'modified after mirror download');
+    return result;
+  };
+  await assert.rejects(fixture.manager.installLoader(fixture.request), { code: 'CHECKSUM_MISMATCH' });
+  assert.ok(fixture.fetchRequests.every(url => !url.endsWith('.sha256') && !url.endsWith('.sha1')));
+  assert.deepEqual(fixture.installerExecutables, []);
+  await assert.rejects(fs.access(fixture.installerPath), { code: 'ENOENT' });
+});
+
+test('cancelling a mirror installer download stops without falling back to official requests', async (t) => {
+  const fixture = await installerFixture(t, { downloadPreference: 'auto', managed: true });
+  const controller = new AbortController();
+  const requested = [];
+  let downloading;
+  const started = new Promise(resolve => { downloading = resolve; });
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    requested.push(String(url));
+    assert.equal(new URL(url).hostname, 'bmclapi2.bangbang93.com');
+    downloading();
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  const pending = fixture.manager.installLoader(fixture.request, () => {}, { signal: controller.signal });
+  const rejected = assert.rejects(pending, { name: 'AbortError' });
+  await started;
+  controller.abort();
+  await rejected;
+  assert.equal(requested.length, 1);
+  assert.deepEqual(fixture.installerExecutables, []);
+});
 
 test('Forge installer chooses the Java major required by its base game', async (t) => {
   const fixture = await installerFixture(t, {
@@ -359,7 +609,7 @@ test('corrupt installer caches are removed and valid mirror bytes are checked ag
   t.mock.method(globalThis, 'fetch', async (url) => {
     requested.push(String(url));
     if (String(url).endsWith('.sha256')) return new Response(digest);
-    return new Response(String(url).includes('bmclapi') ? 'corrupt mirror response' : fixture.installerContents);
+    return new Response(String(url).includes('bmclapi') ? fixture.installerContents : 'corrupt official response');
   });
   const result = await fixture.manager.installLoader(fixture.request);
   assert.equal(result.profileId, fixture.profileId);
@@ -384,6 +634,53 @@ test('an installer cache is reverified on reuse and immediately before Java exec
   assert.deepEqual(fixture.installerExecutables, []);
   await assert.rejects(fs.access(fixture.installerPath), { code: 'ENOENT' });
   assert.equal(fixture.fetchRequests.length, 1, 'only the official sidecar is fetched for a verified cache');
+});
+
+test('official installation reuses its trusted checksum and installer cache when the network is unavailable', async (t) => {
+  const fixture = await installerFixture(t, { loaderType: 'neoforge', managed: true });
+  await fixture.manager.installLoader(fixture.request);
+  const firstRequests = [...fixture.fetchRequests];
+  assert.equal(firstRequests.length, 2, 'first installation fetches official checksum and installer bytes');
+  await fs.rm(path.join(fixture.gameDirectory, 'versions', fixture.profileId, '.melody-installed.json'));
+  let offlineRequests = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    offlineRequests += 1;
+    throw new TypeError('network unavailable');
+  });
+  const result = await fixture.manager.installLoader(fixture.request);
+  assert.equal(result.profileId, fixture.profileId);
+  assert.equal(offlineRequests, 0);
+  assert.deepEqual(fixture.installerExecutables, [fixture.managedExecutable, fixture.managedExecutable]);
+  assert.deepEqual(await fs.readFile(fixture.installerPath), fixture.installerContents);
+  assert.match(await fs.readFile(result.logPath, 'utf8'), /Reusing cached official sha256:/);
+});
+
+test('a complete loader profile is reused without metadata, downloads, or Java execution', async (t) => {
+  const fixture = await installerFixture(t, { managed: true });
+  const first = await fixture.manager.installLoader(fixture.request);
+  assert.equal(first.alreadyInstalled, undefined);
+  const beforeRequests = fixture.fetchRequests.length;
+  const beforeExecutions = fixture.installerExecutables.length;
+  const progress = [];
+  const second = await fixture.manager.installLoader(fixture.request, (value) => progress.push(value));
+  assert.equal(second.profileId, fixture.profileId);
+  assert.equal(second.alreadyInstalled, true);
+  assert.equal(second.source, 'local');
+  assert.equal(second.verification, 'existing');
+  assert.equal(fixture.fetchRequests.length, beforeRequests);
+  assert.equal(fixture.installerExecutables.length, beforeExecutions);
+  assert.equal(progress.at(-1).phase, 'complete');
+  assert.match(progress.at(-1).message, /已安装/);
+
+  const reinstalled = await fixture.manager.installLoader({ ...fixture.request, forceReinstall: true });
+  assert.equal(reinstalled.profileId, fixture.profileId);
+  assert.equal(reinstalled.alreadyInstalled, undefined);
+  assert.equal(fixture.installerExecutables.length, beforeExecutions + 1);
+
+  await fs.rm(path.join(fixture.gameDirectory, 'versions', fixture.request.gameVersion, '.melody-installed.json'));
+  const repaired = await fixture.manager.installLoader(fixture.request);
+  assert.equal(repaired.alreadyInstalled, undefined);
+  assert.equal(fixture.installerExecutables.length, beforeExecutions + 2);
 });
 
 for (const name of ['launcher_profiles.json', 'launcher_profiles_microsoft_store.json']) {
@@ -428,30 +725,64 @@ test('installer output survives failure in a bounded redacted log with actionabl
   assert.doesNotMatch(log, /private-token/);
 });
 
-test('NeoForge 1.20.1 uses its historical official Maven coordinates and real installer profile ID', async (t) => {
-  const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
-  t.mock.method(manager, 'installedProfileIds', async () => new Set());
-  t.mock.method(manager, 'fetchMetadata', async (candidates) => {
-    assert.ok(candidates.every((candidate) => candidate.url.endsWith('/net/neoforged/forge/maven-metadata.xml')));
-    return { data: '<versions><version>1.20.1-47.1.106</version><version>1.20.1-47.1.105</version><version>20.2.1-beta</version></versions>',
-      source: { id: 'official' } };
+for (const preference of ['auto', 'bmclapi', 'official']) {
+  for (const gameVersion of ['1.16.5', '1.19.4', '1.20', '1.20.1']) test(`Minecraft ${gameVersion} has no online NeoForge installers with ${preference}, including stale cached legacy versions`, async (t) => {
+    const sourceManager = new MinecraftSourceManager();
+    sourceManager.setDownloadPreference(preference);
+    const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager });
+    t.mock.method(globalThis, 'fetch', async () => { throw new Error('The legacy Maven must not be queried'); });
+    t.mock.method(manager, 'installedProfileIds', async () => { throw new Error('Online exclusion does not require a disk scan'); });
+    t.mock.method(manager, 'preferredSource', async () => { throw new Error('Online exclusion does not require a source probe'); });
+    for (const force of [false, true]) {
+      manager.cache.set(`neoforge:${gameVersion}`, { fetchedAt: Date.now(), result: {
+        gameVersion, loaderType: 'neoforge', source: { id: preference },
+        versions: [{ version: '47.1.106', artifactVersion: `${gameVersion}-47.1.106` }]
+      } });
+      const listed = await manager.listLoaderVersions(gameVersion, 'neoforge', { force });
+      assert.equal(listed.gameVersion, gameVersion);
+      assert.equal(listed.loaderType, 'neoforge');
+      assert.deepEqual(listed.versions, []);
+      assert.equal(manager.cache.has(`neoforge:${gameVersion}`), false);
+    }
   });
-  const listed = await manager.listLoaderVersions('1.20.1', 'neoforge');
-  assert.deepEqual(listed.versions.map(({ version, artifactVersion }) => ({ version, artifactVersion })), [
-    { version: '47.1.106', artifactVersion: '1.20.1-47.1.106' },
-    { version: '47.1.105', artifactVersion: '1.20.1-47.1.105' }
-  ]);
-  // Confirmed from the official 47.1.106 installer install_profile.json and
-  // version.json, fetched and inspected without executing it on 2026-10-31.
+}
+
+test('NeoForge online support starts at Minecraft 1.20.2', () => {
+  for (const gameVersion of ['1.16.5', '1.19.4', '1.20', '1.20.1']) {
+    assert.equal(isNeoForgeUnsupportedGameVersion(gameVersion), true, gameVersion);
+    assert.deepEqual(neoForgeLoaderVersions(gameVersion, ['20.2.93', '21.1.267']), []);
+  }
+  for (const gameVersion of ['1.20.2', '1.21', '1.21.1']) {
+    assert.equal(isNeoForgeUnsupportedGameVersion(gameVersion), false, gameVersion);
+  }
+});
+
+test('Minecraft 1.20.1 legacy NeoForge cannot be newly validated or installed', async (t) => {
+  const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager(),
+    downloader: { installVersion: async () => { throw new Error('No base files should be downloaded'); } },
+    runInstaller: async () => { throw new Error('No legacy installer should execute'); }
+  });
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('No legacy network request should occur'); });
+  await assert.rejects(manager.validateLoaderVersion('1.20.1', 'neoforge', '47.1.106'), /neoforge 不支持 Minecraft 1.20.1/);
+  await assert.rejects(manager.installLoader({ gameVersion: '1.20.1', loaderType: 'neoforge', loaderVersion: '47.1.106' }),
+    /neoforge 不支持 Minecraft 1.20.1/);
+  assert.deepEqual(neoForgeLoaderVersions('1.20.1', ['1.20.1-47.1.106', '20.1.1', '20.2.93']), []);
+});
+
+test('cancelled Minecraft 1.20.1 NeoForge queries remain cancellation errors', async () => {
+  const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(manager.listLoaderVersions('1.20.1', 'neoforge', { signal: controller.signal }), { name: 'AbortError' });
+});
+
+test('legacy NeoForge profile helpers retain historical names for existing local profiles', () => {
   assert.deepEqual(loaderProfileCandidates('neoforge', '1.20.1', '47.1.106'), ['1.20.1-forge-47.1.106']);
   assert.equal(loaderArtifact('neoforge', '1.20.1', '47.1.106').officialUrl,
     'https://maven.neoforged.net/releases/net/neoforged/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar');
-  const fixture = await installerFixture(t, { loaderType: 'neoforge', gameVersion: '1.20.1', loaderVersion: '47.1.106',
-    javaVersion: 17, systemVersions: new Map([['java-17', 17]]) });
-  const result = await fixture.manager.installLoader(fixture.request);
-  assert.equal(result.profileId, '1.20.1-forge-47.1.106');
-  assert.deepEqual(fixture.installerExecutables, ['java-17']);
-  assert.equal(fixture.fetchRequests[0], `${loaderArtifact('neoforge', '1.20.1', '47.1.106').officialUrl}.sha256`);
+  const manager = new MinecraftLoaderManager({ gameDirectory: 'unused', sourceManager: new MinecraftSourceManager() });
+  assert.equal(manager.findProfileId(new Set(['1.20.1-forge-47.1.106']), 'neoforge', '1.20.1', '47.1.106'),
+    '1.20.1-forge-47.1.106');
 });
 
 function installerLibrary(name, contents, url = 'https://maven.minecraftforge.net/') {
@@ -475,7 +806,7 @@ test('Forge prefetches processor and launch libraries with mirror fallback befor
     requests.push(value);
     if (value.endsWith('.sha256')) return new Response(crypto.createHash('sha256').update(fixture.installerContents).digest('hex'));
     if (value.endsWith('-installer.jar')) return new Response(fixture.installerContents);
-    if (value.includes('processor-1.0.jar')) return new Response(value.includes('bmclapi') ? 'corrupt mirror data' : processorBytes);
+    if (value.includes('processor-1.0.jar')) return new Response(value.includes('bmclapi') ? processorBytes : 'corrupt official data');
     if (value.includes('launcher-1.0.jar')) return new Response(launchBytes);
     throw new Error(`Unexpected request ${value}`);
   });

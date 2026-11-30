@@ -1,5 +1,4 @@
 const fs = require('node:fs/promises');
-const path = require('node:path');
 const {
   BMCLAPI_BASE,
   SOURCES,
@@ -25,6 +24,9 @@ const { ManagedJavaRuntime } = require('./managed-java-runtime');
 const { createGameLog } = require('./game-log');
 const { ensureLauncherProfiles, fetchTrustedInstallerChecksum, verifyInstallerChecksum } = require('./installer-support');
 const { installerLibraryTasks } = require('./installer-dependencies');
+const { downloadInstaller } = require('./installer-download');
+const { detectLoaderType, readProfileMetadata } = require('./version-manager');
+const { readInstallationMarkerState } = require('./installation-files');
 
 const FABRIC_META_BASES = Object.freeze({
   bmclapi: `${BMCLAPI_BASE}/fabric-meta/v2`,
@@ -35,7 +37,6 @@ const FORGE_MAVEN_BASE = 'https://maven.minecraftforge.net';
 const NEOFORGE_MAVEN_BASE = 'https://maven.neoforged.net/releases';
 const FORGE_METADATA_PATH = 'net/minecraftforge/forge/maven-metadata.xml';
 const NEOFORGE_METADATA_PATH = 'net/neoforged/neoforge/maven-metadata.xml';
-const LEGACY_NEOFORGE_METADATA_PATH = 'net/neoforged/forge/maven-metadata.xml';
 const LOADER_TYPES = Object.freeze(['vanilla', 'fabric', 'forge', 'neoforge', 'quilt']);
 const VERSION_COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 const LOADER_METADATA_TIMEOUT_MS = 10000;
@@ -79,8 +80,18 @@ function neoForgeVersionPrefix(gameVersion) {
   return `${gameVersion}.`;
 }
 
+function isNeoForgeUnsupportedGameVersion(gameVersion) {
+  const match = /^1\.(\d+)(?:\.(\d+))?(?:-(?:pre|rc)\d+)?$/i.exec(gameVersion);
+  if (!match) return false;
+  const minor = Number(match[1]);
+  const patch = Number(match[2] ?? 0);
+  return minor < 20 || (minor === 20 && patch <= 1);
+}
+
 function neoForgeLoaderVersions(gameVersion, versions) {
-  if (gameVersion === '1.20.1') return forgeLoaderVersions(gameVersion, versions);
+  // Match the official installer catalog, which excludes the historical
+  // pre-1.20.2 builds that are still retained in legacy Maven repositories.
+  if (isNeoForgeUnsupportedGameVersion(gameVersion)) return [];
   const prefix = neoForgeVersionPrefix(gameVersion);
   return versions
     .filter((version) => version.startsWith(prefix))
@@ -296,10 +307,7 @@ class MinecraftLoaderManager {
 
     if (loaderType !== 'neoforge') return undefined;
 
-    return [...installedIds].find((id) => {
-      const normalized = id.toLowerCase();
-      return normalized.includes('neoforge') && id.includes(loaderVersion);
-    });
+    return [...installedIds].find((id) => id.toLowerCase().endsWith(`-neoforge-${loaderVersion.toLowerCase()}`));
   }
 
   async listLoaderVersions(gameVersion, loaderType, { force = false, signal } = {}) {
@@ -307,6 +315,10 @@ class MinecraftLoaderManager {
     validateGameVersion(gameVersion);
     validateLoaderType(loaderType);
     const cacheKey = `${loaderType}:${gameVersion}`;
+    if (loaderType === 'neoforge' && isNeoForgeUnsupportedGameVersion(gameVersion)) {
+      this.cache.delete(cacheKey);
+      return { gameVersion, loaderType, source: { id: 'official', label: 'NeoForge 官方' }, versions: [] };
+    }
     const cached = this.cache.get(cacheKey);
     if (!force && cached && Date.now() - cached.fetchedAt < this.cacheDurationMs) {
       const installedIds = await this.installedProfileIds();
@@ -360,19 +372,36 @@ class MinecraftLoaderManager {
       );
       versions = fetched.data;
     } else {
-      const metadataPath = gameVersion === '1.20.1' ? LEGACY_NEOFORGE_METADATA_PATH : NEOFORGE_METADATA_PATH;
-      fetched = await this.fetchMetadata(
-        this.sourceCandidates(
-          (sourceId) => sourceId === 'bmclapi'
-            ? `${BMCLAPI_BASE}/maven/${metadataPath}`
-            : `${NEOFORGE_MAVEN_BASE}/${metadataPath}`,
-          preferred.id
-        ),
-        (response) => response.text(),
-        signal
+      const candidates = this.sourceCandidates(
+        (sourceId) => sourceId === 'bmclapi'
+          ? `${BMCLAPI_BASE}/maven/${NEOFORGE_METADATA_PATH}`
+          : `${NEOFORGE_MAVEN_BASE}/${NEOFORGE_METADATA_PATH}`,
+        preferred.id
       );
-      const mavenVersions = parseMavenVersions(fetched.data);
-      versions = neoForgeLoaderVersions(gameVersion, mavenVersions);
+      const missingSeries = new Map();
+      try {
+        fetched = await this.fetchMetadata(candidates, async (response, candidate) => {
+          const xml = await response.text();
+          const mavenVersions = parseMavenVersions(xml);
+          if (!/<metadata(?:\s[^>]*)?>[\s\S]*<versioning>[\s\S]*<versions>[\s\S]*<\/versions>[\s\S]*<\/versioning>[\s\S]*<\/metadata>/i.test(xml)
+              || mavenVersions.length === 0) {
+            throw new Error('未返回有效 NeoForge Maven 版本元数据');
+          }
+          const parsed = neoForgeLoaderVersions(gameVersion, mavenVersions);
+          if (parsed.length === 0) {
+            missingSeries.set(candidate.url, { data: [], source: candidate.source, url: candidate.url });
+            throw new Error(`元数据中没有 Minecraft ${gameVersion} 的 NeoForge 系列`);
+          }
+          return parsed;
+        }, signal);
+      } catch (error) {
+        throwIfAborted(signal);
+        // An empty or stale fast response must not defeat a usable source.
+        // Only agreeing valid metadata can establish an unsupported game.
+        if (missingSeries.size !== candidates.length) throw error;
+        fetched = missingSeries.get(candidates[0].url);
+      }
+      versions = fetched.data;
     }
 
     const result = {
@@ -505,56 +534,12 @@ class MinecraftLoaderManager {
   ) {
     throwIfAborted(signal);
     const artifact = loaderArtifact(loaderType, gameVersion, loaderVersion);
-    onProgress({ phase: 'verifying-installer', loaderType, message: '正在获取安装器官方校验信息…', logPath: log.filePath });
-    const checksum = await this.fetchInstallerChecksum(artifact.officialUrl, signal, (progress) => {
-      log.append(`[launcher] Official checksum retry ${progress.attempt}/${progress.attempts}: ${progress.reason}; url: ${progress.url}`);
-      onProgress({ ...progress, loaderType, logPath: log.filePath });
+    const { installerPath, checksum, source, verification } = await downloadInstaller({
+      artifact, gameDirectory: this.gameDirectory, loaderType, loaderVersion,
+      preferredSourceId, sourceManager: this.sourceManager,
+      fetchInstallerChecksum: this.fetchInstallerChecksum,
+      segmentConcurrency: this.segmentConcurrency, onProgress, signal, log
     });
-    log.append(`[launcher] Official ${checksum.algorithm}: ${checksum.digest}; artifact: ${artifact.officialUrl}`);
-    const fileName = path.basename(artifact.path);
-    const installerPath = safePath(
-      this.gameDirectory,
-      'launcher-cache',
-      'installers',
-      loaderType,
-      artifact.artifactVersion,
-      fileName
-    );
-    const installerUrls = this.sourceManager.getCandidateUrls(
-      'library',
-      { originalUrl: artifact.officialUrl, path: artifact.path },
-      preferredSourceId
-    );
-    try {
-      await verifyInstallerChecksum(installerPath, checksum, signal);
-    } catch (error) {
-      if (!['ENOENT', 'CHECKSUM_MISMATCH'].includes(error.code)) throw error;
-      if (error.code === 'CHECKSUM_MISMATCH') log.append('[launcher] Removed corrupt installer cache before download');
-    }
-    const installerTask = {
-      label: `${loaderType} ${loaderVersion} 安装器`,
-      destination: installerPath,
-      urls: installerUrls,
-      [checksum.algorithm]: checksum.digest
-    };
-    const progressTracker = createDownloadProgressTracker({
-      tasks: [installerTask],
-      onProgress,
-      phase: 'downloading-loader',
-      baseProgress: { loaderType },
-      initialSourceId: preferredSourceId
-    });
-    progressTracker.start(
-      `正在下载 ${loaderType === 'forge' ? 'Forge' : 'NeoForge'} 安装器…`
-    );
-    const installerResult = await downloadFile({
-      ...installerTask,
-      signal,
-      segmentConcurrency: this.segmentConcurrency,
-      ...progressTracker.hooks(installerTask)
-    });
-    await verifyInstallerChecksum(installerPath, checksum, signal);
-    progressTracker.complete(installerTask, installerResult);
     onProgress({ phase: 'preparing-loader', loaderType, message: '正在读取加载器依赖清单…', logPath: log.filePath });
     const dependencyTasks = await installerLibraryTasks(
       installerPath, this.gameDirectory, this.sourceManager, preferredSourceId, signal
@@ -649,11 +634,11 @@ class MinecraftLoaderManager {
       label: `${loaderType} 启动配置`,
       destination: safePath(this.gameDirectory, 'versions', profileId, `${profileId}.json`)
     }]);
-    return { profileId, source: preferredSourceId, totalFiles: 2 };
+    return { profileId, source, verification, totalFiles: 2 };
   }
 
   async installLoader(
-    { gameVersion, loaderType, loaderVersion, javaPath },
+    { gameVersion, loaderType, loaderVersion, javaPath, forceReinstall = false },
     onProgress = () => {},
     { signal } = {}
   ) {
@@ -667,6 +652,42 @@ class MinecraftLoaderManager {
     }
     if (!/^[0-9A-Za-z._+-]{1,100}$/.test(loaderVersion ?? '')) {
       throw new Error('加载器版本号格式无效');
+    }
+
+    // A complete profile already owns this exact game/loader combination.
+    // Return it without querying metadata, downloading files, or starting Java
+    // again. Incomplete profiles are deliberately excluded so repair remains
+    // available through the normal installation path.
+    let existingProfileId;
+    if (forceReinstall !== true && !(loaderType === 'neoforge' && isNeoForgeUnsupportedGameVersion(gameVersion))) {
+      const versionsRoot = safePath(this.gameDirectory, 'versions');
+      for (const profileId of loaderProfileCandidates(loaderType, gameVersion, loaderVersion)) {
+        const marker = await readInstallationMarkerState(this.gameDirectory, profileId);
+        if (!marker.complete) continue;
+        const profile = await readProfileMetadata(versionsRoot, profileId);
+        if (profile?.inheritsFrom !== gameVersion || detectLoaderType(profile, profileId) !== loaderType) continue;
+        if (!(await readProfileMetadata(versionsRoot, gameVersion))) continue;
+        if (!marker.coversInheritance && !(await hasInstallationMarker(this.gameDirectory, gameVersion))) continue;
+        existingProfileId = profileId;
+        break;
+      }
+      throwIfAborted(signal);
+    }
+    if (existingProfileId) {
+      const complete = {
+        gameVersion,
+        loaderType,
+        loaderVersion,
+        profileId: existingProfileId,
+        gameDirectory: this.gameDirectory,
+        source: 'local',
+        verification: 'existing',
+        alreadyInstalled: true,
+        totalFiles: 0
+      };
+      onProgress({ phase: 'complete', message: `${loaderType === 'fabric' ? 'Fabric' : loaderType === 'quilt' ? 'Quilt' : loaderType === 'forge' ? 'Forge' : 'NeoForge'} ${loaderVersion} 已安装`,
+        completedFiles: 0, totalFiles: 0, ...complete });
+      return complete;
     }
 
     const { source } = await this.validateLoaderVersion(gameVersion, loaderType, loaderVersion, signal);
@@ -729,7 +750,6 @@ module.exports = {
   FABRIC_META_BASES,
   FORGE_METADATA_PATH,
   LOADER_TYPES,
-  LEGACY_NEOFORGE_METADATA_PATH,
   MinecraftLoaderManager,
   NEOFORGE_METADATA_PATH,
   forgeLoaderVersions,
@@ -738,6 +758,7 @@ module.exports = {
   loaderArtifact,
   loaderProfileCandidates,
   neoForgeLoaderVersions,
+  isNeoForgeUnsupportedGameVersion,
   neoForgeVersionPrefix,
   parseMavenVersions
 };
