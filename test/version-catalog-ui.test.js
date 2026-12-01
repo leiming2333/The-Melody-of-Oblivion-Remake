@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { createVersionCatalogUi } = require('../src/renderer/modules/version-catalog-ui');
 
 function fixture() {
@@ -66,6 +67,88 @@ test('版本筛选支持已安装加载器的基础版本和全部远古版本',
   context.versionTypeFilter.value = 'old';
   ui.renderVersionCatalog();
   assert.deepEqual(state.filteredVersions.map((version) => version.id), ['b1.7', 'a1.2']);
+});
+
+test('版本列表默认显示正式版，仍能切换查看其他类型', () => {
+  const { state, context, ui } = fixture();
+  const html = fs.readFileSync(require.resolve('../src/renderer/index.html'), 'utf8');
+  const filter = html.match(/<select id="versionTypeFilter"[\s\S]*?<\/select>/)[0];
+  context.versionTypeFilter.value = filter.match(/<option value="([^"]+)" selected>/)[1];
+  assert.equal(context.versionTypeFilter.value, 'release');
+  state.remoteVersions = [
+    { id: '1.20.1', type: 'release' },
+    { id: '23w31a', type: 'snapshot' }
+  ];
+  ui.renderVersionCatalog();
+  assert.deepEqual(context.versionCatalog.options.map((option) => option.value), ['1.20.1']);
+  context.versionTypeFilter.value = 'all';
+  ui.renderVersionCatalog();
+  assert.deepEqual(context.versionCatalog.options.map((option) => option.value), ['1.20.1', '23w31a']);
+});
+
+test('版本卡片分开展示版本号与类型，点击和方向键同步选择，删除时锁定交互', () => {
+  const { state, context, ui } = fixture();
+  function node() {
+    const classes = new Set();
+    return {
+      children: [], dataset: {}, attributes: {}, listeners: {},
+      append(...children) { this.children.push(...children); },
+      replaceChildren() { this.children = []; },
+      setAttribute(name, value) { this.attributes[name] = value; },
+      addEventListener(name, listener) { this.listeners[name] = listener; },
+      querySelectorAll(selector) {
+        return this.children.flatMap((child) => [child, ...child.querySelectorAll(selector)])
+          .filter((child) => selector === '.version-card' && child.className === 'version-card');
+      },
+      classList: {
+        add(name) { classes.add(name); },
+        toggle(name, active) { if (active) classes.add(name); else classes.delete(name); },
+        contains(name) { return classes.has(name); }
+      },
+      focus() { this.focused = true; },
+      click() { this.listeners.click?.(); }
+    };
+  }
+  context.document.createElement = node;
+  context.versionCatalogCards = node();
+  let changes = 0;
+  context.versionCatalog.dispatchEvent = (event) => { if (event.type === 'change') changes++; };
+  // The UI captures the optional card container when it is created.
+  const cardUi = createVersionCatalogUi(context);
+  state.remoteVersions = [
+    { id: '1.21.1', type: 'release', installed: true, releaseTime: '2024-08-08T12:24:45+00:00' },
+    { id: '1.21', type: 'release' }
+  ];
+  cardUi.renderVersionCatalog('1.21.1');
+  const cards = context.versionCatalogCards.querySelectorAll('.version-card');
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].children[0].children[0].textContent, '1.21.1');
+  assert.equal(cards[0].children[0].children[1].textContent, '正式版');
+  assert.match(cards[0].children[1].textContent, /已安装/);
+  assert.equal(cards[0].children[1].textContent.split(' · ').includes('正式版'), false);
+  assert.match(cards[0].children[1].textContent, /发布日期 2024-08-08/);
+  assert.match(cards[1].children[1].textContent, /可下载/);
+  cards[1].click();
+  assert.equal(context.versionCatalog.value, '1.21');
+  assert.equal(cards[1].attributes['aria-selected'], 'true');
+  assert.equal(cards[0].attributes['aria-selected'], 'false');
+  assert.equal(changes, 1);
+  cards[1].listeners.keydown({ key: 'ArrowLeft', preventDefault() {} });
+  assert.equal(context.versionCatalog.value, '1.21.1');
+  assert.equal(cards[0].focused, true);
+  state.versionDeleteActive = true;
+  cardUi.updateVersionAction();
+  assert.equal(cards.every((card) => card.disabled), true);
+  assert.equal(context.versionSearch.disabled, true);
+  assert.equal(context.versionTypeFilter.disabled, true);
+  assert.match(context.versionSelectionSummary.textContent, /正在删除/);
+  cards[1].click();
+  assert.equal(context.versionCatalog.value, '1.21.1');
+  state.versionDeleteActive = false;
+  cardUi.updateVersionAction();
+  assert.equal(cards.some((card) => card.disabled), false);
+  assert.equal(context.versionCatalog.disabled, false);
+  assert.equal(ui.selectedRemoteVersion()?.id, '1.21.1');
 });
 
 test('搜索将精确版本和同系列排在前面，同时保留可辨识的安装状态', () => {

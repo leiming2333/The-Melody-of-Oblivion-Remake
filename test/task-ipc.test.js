@@ -197,6 +197,55 @@ test('a Java runtime download leaves game verification and version deletion avai
   await java;
 });
 
+test('pending version recycling reserves game mutations and remains bound to its original directory', async t => {
+  const f = await fixture(t), owner = sender(62), ready = deferred(), entered = deferred(), done = deferred();
+  t.after(() => { ready.resolve(); done.resolve(); });
+  let reads = 0, recycledDirectory;
+  t.mock.method(f.settingsStore, 'getState', async () => {
+    const settings = { ...f.settings };
+    if (++reads === 1) await ready.promise;
+    return settings;
+  });
+  t.mock.method(MinecraftVersionManager.prototype, 'deleteProfile', async function (profileId) {
+    recycledDirectory = this.gameDirectory;
+    entered.resolve();
+    await done.promise;
+    return { profileId, gameDirectory: this.gameDirectory };
+  });
+  t.mock.method(MinecraftVersionManager.prototype, 'listLocalProfiles', async function () {
+    return { gameDirectory: this.gameDirectory, profiles: [] };
+  });
+  t.mock.method(MinecraftDownloader.prototype, 'installVersion', async () => ({ versionId: 'next' }));
+  const originalDirectory = resolveGameDirectory(f.app, 'local');
+  const pending = f.invoke('minecraft:delete-version', owner, 'existing', { expectedGameDirectory: originalDirectory });
+  await assert.rejects(f.invoke('minecraft:delete-version', owner, 'existing'), /等待.*删除/);
+  await assert.rejects(f.invoke('minecraft:launch-version', owner, 'existing'), /等待/);
+  await assert.rejects(f.invoke('minecraft:download-version', owner, 'next'), error => error.code === 'TASK_BUSY');
+  await assert.rejects(f.invoke('minecraft:import-mod-file', owner, 'existing', path.join(originalDirectory, 'mod.jar')), /等待/);
+  ready.resolve();
+  await entered.promise;
+  f.settings.gameDirectoryMode = 'system';
+  const current = await f.invoke('minecraft:list-local-versions', owner);
+  assert.equal(current.gameDirectory, resolveGameDirectory(f.app, 'system'));
+  done.resolve();
+  assert.equal((await pending).gameDirectory, originalDirectory);
+  assert.equal(recycledDirectory, originalDirectory);
+  assert.deepEqual(await f.invoke('minecraft:download-version', owner, 'next'), { versionId: 'next' });
+});
+
+test('deletion rejects a stale expected directory and releases its mutation reservation', async t => {
+  const f = await fixture(t), owner = sender(63);
+  let recycled = 0;
+  t.mock.method(MinecraftVersionManager.prototype, 'deleteProfile', async () => { recycled++; return { profileId: 'existing' }; });
+  await assert.rejects(f.invoke('minecraft:delete-version', owner, 'existing', {
+    expectedGameDirectory: resolveGameDirectory(f.app, 'system')
+  }), error => error.code === 'GAME_DIRECTORY_CHANGED');
+  assert.equal(recycled, 0);
+  assert.deepEqual(await f.invoke('minecraft:delete-version', owner, 'existing', {
+    expectedGameDirectory: resolveGameDirectory(f.app, 'local')
+  }), { profileId: 'existing' });
+});
+
 test('a new renderer can claim a persisted modpack recovery session', async t => {
   const f = await fixture(t), owner = sender(9), released = [];
   const waiting = { status: 'waiting-for-files', sessionId: 'persisted', files: [] };

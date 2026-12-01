@@ -22,6 +22,12 @@ function installUiBoundaries(context) {
   context.localProfilesLoadToken ??= 0;
   context.loaderLoadToken ??= 0;
   context.versionCatalogLoadToken ??= 0;
+  context.versionDeleteActive ??= false;
+  context.currentGameDirectory ??= 'C:\\game';
+  context.localProfilesLoaded ??= false;
+  context.activeGameProfiles ??= new Set();
+  context.gameProcessKey ??= (profileId) => profileId;
+  context.rememberedSelectedGame ??= () => '';
   let catalog, download;
   context.getVersionCatalogUi = () => catalog ??= createModuleController({ create: () => createVersionCatalogUi({
     ...context, state: context,
@@ -746,7 +752,7 @@ function catalogFixture() {
     launchRequestActive: false, lastDownloadFailed: false,
     downloadVersionButton: {}, useVersionButton: {}, deleteVersionButton: {}, clearVersionSelectionButton: {},
     gameStatus: {}, statusBadge: {}, versionDialog: { close() {} }, versionCloseButtons: [], deleted: [],
-    versionTypeName: (type) => type, rememberSelectedGame() {}, updateLaunchButtonState() {},
+    versionTypeName: (type) => type, rememberSelectedGame(id) { context.rememberedGame = id; }, updateLaunchButtonState() {},
     refreshJavaReadiness() {},
     loadLocalProfiles: async () => {}, readableError: (error) => error.message,
     showToast() {}, window: { confirm: () => true },
@@ -822,6 +828,125 @@ test('local loader actions survive a failed loader request and merge without dup
   assert.equal(context.selectedLoaderVersion().installed, false);
   assert.equal(context.downloadVersionButton.disabled, false);
   assert.equal(context.downloadVersionButton.textContent, '安装 Fabric');
+});
+
+test('a slow recycle operation keeps the dialog closable and releases every action after failure', async () => {
+  const { context, source } = catalogFixture();
+  await context.loadVersionCatalog();
+  let fail;
+  context.minecraft.deleteVersion = () => new Promise((_resolve, reject) => { fail = reject; });
+  context.versionCloseButtons.push({ disabled: false });
+  const events = {};
+  context.versionDialog.addEventListener = (name, handler) => { events[name] = handler; };
+  context.cancelFabricApiConfirmation = () => {};
+  vm.runInContext(source.slice(source.indexOf("versionDialog.addEventListener('cancel'"),
+    source.indexOf("memoryRange.addEventListener('input'")), context);
+  const pending = context.deleteSelectedVersion();
+  assert.equal(context.versionDeleteActive, true);
+  assert.equal(context.versionCloseButtons[0].disabled, false);
+  assert.equal(context.versionCatalog.disabled, true);
+  assert.equal(context.downloadVersionButton.disabled, true);
+  let prevented = false;
+  events.cancel({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  fail(new Error('回收站暂时不可用'));
+  await pending;
+  assert.equal(context.versionDeleteActive, false);
+  assert.equal(context.versionCatalog.disabled, false);
+  assert.equal(context.downloadVersionButton.disabled, false);
+  assert.equal(context.deleteVersionButton.disabled, false);
+  assert.equal(context.localProfiles.length, 1);
+  assert.match(context.versionEmpty.textContent, /删除失败.*回收站/);
+});
+
+test('deletion discards old online and loader results and remembers a remaining game', async () => {
+  const { context } = catalogFixture();
+  const deletedId = 'fabric-loader-0.16.10-1.21.1';
+  context.loaderTypeSelect.value = 'fabric';
+  context.localProfiles.push({ profileId: deletedId, inheritsFrom: '1.21.1', valid: true,
+    complete: true, loaderType: 'fabric' });
+  await context.loadVersionCatalog();
+  context.versionSelect.append({ children: [], value: deletedId });
+  context.versionSelect.value = deletedId;
+  let finishOnline, finishLoader;
+  context.minecraft.listVersions = () => new Promise((resolve) => { finishOnline = resolve; });
+  context.minecraft.listLoaders = () => new Promise((resolve) => { finishLoader = resolve; });
+  const oldOnline = context.loadVersionCatalog(true);
+  const oldLoader = context.loadLoaderCatalog(true);
+  const oldLocalPromise = new Promise(() => {});
+  context.localProfilesLoadingPromise = oldLocalPromise;
+  await context.deleteSelectedVersion();
+  assert.equal(context.localProfilesLoadingPromise, undefined);
+  assert.equal(context.versionSelect.value, '1.21.1');
+  assert.equal(context.selectedLoaderVersion(), undefined);
+  finishLoader({ versions: [{ version: '0.16.10', installed: true, profileId: deletedId }] });
+  finishOnline({ versions: [{ id: '1.21.1', type: 'release', installed: true }] });
+  await Promise.all([oldOnline, oldLoader]);
+  assert.equal(context.localProfiles.some((profile) => profile.profileId === deletedId), false);
+  assert.equal(context.selectedLoaderVersion(), undefined);
+  assert.equal(context.versionDeleteActive, false);
+  assert.equal(context.versionCatalogLoading, false);
+  assert.equal(context.loaderCatalogLoading, false);
+  assert.equal(context.deleteVersionButton.disabled, true);
+  assert.equal(context.rememberedGame, '1.21.1');
+});
+
+test('a delete result from the previous directory never removes the new directory profile', async () => {
+  const { context } = catalogFixture();
+  await context.loadVersionCatalog();
+  let finish;
+  context.minecraft.deleteVersion = (_id, options) => {
+    assert.equal(options.expectedGameDirectory, 'C:\\game');
+    return new Promise((resolve) => { finish = resolve; });
+  };
+  const pending = context.deleteSelectedVersion();
+  context.currentGameDirectory = 'C:\\other-game';
+  const newProfile = { profileId: '1.21.1', valid: true, complete: true, loaderType: 'vanilla' };
+  context.localProfiles = [newProfile];
+  context.gameStatus.textContent = '新目录';
+  finish();
+  await pending;
+  assert.equal(context.localProfiles[0], newProfile);
+  assert.equal(context.gameStatus.textContent, '新目录');
+  assert.equal(context.versionDeleteActive, false);
+});
+
+test('refreshing after deletion cannot restore installed flags from the cached online catalog', async () => {
+  const { context } = catalogFixture();
+  context.minecraft.listVersions = async () => ({ versions: [{ id: '1.21.1', type: 'release', installed: true,
+    localFilesPresent: true }] });
+  await context.loadVersionCatalog();
+  await context.deleteSelectedVersion();
+  assert.equal(context.rememberedGame, '');
+  let finish;
+  context.minecraft.listVersions = () => new Promise((resolve) => { finish = resolve; });
+  const refreshing = context.loadVersionCatalog(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(context.selectedRemoteVersion().installed, false);
+  assert.equal(context.selectedRemoteVersion().localFilesPresent, false);
+  assert.equal(context.deleteVersionButton.disabled, true);
+  finish({ versions: [{ id: '1.21.1', type: 'release', installed: false }] });
+  await refreshing;
+  assert.equal(context.downloadVersionButton.textContent, '下载原版');
+});
+
+test('a scan begun while recycling is pending cannot restore the deleted profile', async () => {
+  const { context } = catalogFixture();
+  await context.loadVersionCatalog();
+  let finishRecycle, finishScan;
+  context.minecraft.deleteVersion = () => new Promise((resolve) => { finishRecycle = resolve; });
+  context.minecraft.listLocalVersions = () => new Promise((resolve) => { finishScan = resolve; });
+  context.versionSelect.classList = { remove() {} };
+  context.versionSelect.setAttribute = () => {};
+  const deleting = context.deleteSelectedVersion();
+  const scanning = context.getVersionCatalogUi().invokeAsync('loadLocalProfiles', [true]);
+  finishRecycle();
+  await deleting;
+  finishScan({ profiles: [{ profileId: '1.21.1', type: 'release', valid: true, complete: true, loaderType: 'vanilla' }] });
+  await scanning;
+  assert.deepEqual(Array.from(context.localProfiles), []);
+  assert.equal(context.versionSelect.value, '');
+  assert.equal(context.rememberedGame, '');
 });
 
 test('a pending local scan cannot delay the online catalog and a pending catalog cannot disable local versions', async () => {

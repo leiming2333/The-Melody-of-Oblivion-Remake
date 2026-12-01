@@ -74,6 +74,7 @@ const versionSelect = document.querySelector('#versionSelect');
 const versionDialog = document.querySelector('#versionDialog');
 const versionCloseButtons = [...versionDialog.querySelectorAll('[value="cancel"]')];
 const versionCatalog = document.querySelector('#versionCatalog');
+const versionCatalogCards = document.querySelector('#versionCatalogCards');
 const versionSearch = document.querySelector('#versionSearch');
 const versionTypeFilter = document.querySelector('#versionTypeFilter');
 const loaderTypeSelect = document.querySelector('#loaderTypeSelect');
@@ -1351,7 +1352,7 @@ function getVersionCatalogUi() {
       get versionVerifyActive() { return versionVerifyActive; }, set versionVerifyActive(value) { versionVerifyActive = value; },
       get lastDownloadFailed() { return lastDownloadFailed; }, set lastDownloadFailed(value) { lastDownloadFailed = value; }
     },
-        document, minecraft, delay, fallbackLocalVersionResult, fallbackLoaderResult, fallbackVersionResult, loaderNames, versionSelect, versionCatalog, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter, versionEmpty, versionSelectionSummary, addFabricApiButton, refreshVersionsButton, downloadVersionButton, useVersionButton, deleteVersionButton, clearVersionSelectionButton, gameStatus, statusBadge, activeGameProfiles, rememberedSelectedGame, rememberSelectedGame, gameProcessKey, updateLaunchButtonState, refreshJavaReadiness, versionTypeName, readableError, showToast, cancelFabricApiConfirmation,
+        document, minecraft, delay, fallbackLocalVersionResult, fallbackLoaderResult, fallbackVersionResult, loaderNames, versionSelect, versionCatalog, versionCatalogCards, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter, versionEmpty, versionSelectionSummary, addFabricApiButton, refreshVersionsButton, downloadVersionButton, useVersionButton, deleteVersionButton, clearVersionSelectionButton, gameStatus, statusBadge, activeGameProfiles, rememberedSelectedGame, rememberSelectedGame, gameProcessKey, updateLaunchButtonState, refreshJavaReadiness, versionTypeName, readableError, showToast, cancelFabricApiConfirmation,
         beginRequest: (key) => getVersionCatalogUi().beginRequest(key),
         cancelRequest: (key) => getVersionCatalogUi().cancel(key),
         renderProfiles: () => renderLocalProfileOptions(),
@@ -1675,55 +1676,50 @@ async function deleteSelectedVersion() {
   );
   if (!confirmed) return;
 
+  const expectedGameDirectory = currentGameDirectory;
   versionDeleteActive = true;
-  deleteVersionButton.disabled = true;
-  downloadVersionButton.disabled = true;
-  refreshVersionsButton.disabled = true;
-  versionCloseButtons.forEach((button) => { button.disabled = true; });
+  // Reads begun before recycling describe the old disk state. They must not
+  // reinsert the deleted profile or keep the next local scan waiting on them.
+  localProfilesLoadToken += 1;
+  localProfilesLoadingPromise = undefined;
+  localProfilesLoaded = false;
+  versionSelect.classList?.remove('startup-placeholder');
+  versionSelect.setAttribute?.('aria-busy', 'false');
+  versionCatalogLoadToken += 1;
+  versionCatalogLoading = false;
+  loaderLoadToken += 1;
+  loaderCatalogLoading = false;
+  for (const key of ['local-profiles', 'versions', 'loaders']) getVersionCatalogUi().cancel(key);
+  updateVersionAction();
+  updateLaunchButtonState();
   versionEmpty.textContent = `正在删除 ${displayName}…`;
 
+  let reloadLoadersAfterDelete = false;
   try {
     if (minecraft?.deleteVersion) {
-      await minecraft.deleteVersion(profileId);
+      await minecraft.deleteVersion(profileId, { expectedGameDirectory });
     } else {
       await delay(180);
     }
 
-    // A local profile scan may still be finishing while the delete request is
-    // in flight. Invalidate that result before changing the in-memory list so
-    // a late response cannot put the deleted profile back into the catalog.
-    localProfilesLoadToken += 1;
-    localProfiles = localProfiles.filter((profile) => profile.profileId !== profileId);
-    if (loader.localOnly) loaderVersions = loaderVersions.filter((item) => item !== loader);
-    loader.installed = false;
-    loader.profileId = undefined;
-    if (loaderType === 'vanilla') {
-      version.installed = false;
-      version.complete = false;
-      version.localFilesPresent = false;
+    if (currentGameDirectory !== expectedGameDirectory) {
+      showToast(`${displayName} 已移到系统回收站`);
+      return;
     }
-    const activeOption = [...versionSelect.options].find((option) => option.value === profileId);
-    activeOption?.remove();
-    if (!versionSelect.value) {
-      gameStatus.textContent = '请选择游戏版本';
-      statusBadge.textContent = 'READY';
-      updateLaunchButtonState();
-    }
-    renderVersionCatalog(version.id);
-    if (loader.localUseOnly && loaderType === 'neoforge') void loadLoaderCatalog();
-    else renderLoaderCatalog(loader.version);
+    reloadLoadersAfterDelete = getVersionCatalogUi().invoke('applyProfileDeletion', [profileId, version.id, loader.version]);
     gameStatus.textContent = `${displayName} 已删除`;
     statusBadge.textContent = 'READY';
     showToast('版本已移到系统回收站');
   } catch (error) {
     const message = readableError(error);
-    versionEmpty.textContent = `删除失败：${message}`;
+    if (currentGameDirectory === expectedGameDirectory) versionEmpty.textContent = `删除失败：${message}`;
     showToast(message);
   } finally {
     versionDeleteActive = false;
-    refreshVersionsButton.disabled = false;
-    versionCloseButtons.forEach((button) => { button.disabled = false; });
     updateVersionAction();
+    updateLaunchButtonState();
+    refreshJavaReadiness();
+    if (reloadLoadersAfterDelete && currentGameDirectory === expectedGameDirectory) void loadLoaderCatalog();
   }
 }
 
@@ -1952,14 +1948,14 @@ javaRedetectButton.addEventListener('click', async () => {
   }
 });
 
-versionDialog.addEventListener('cancel', (event) => {
+versionDialog.addEventListener('cancel', () => {
   if (versionDownloadActive) {
     // 不阻止关闭：下载在后台继续，可通过「切换版本」返回查看进度
     showToast('下载将在后台继续，点击「切换版本」可返回查看');
     return;
   }
   if (versionDeleteActive) {
-    event.preventDefault();
+    showToast('版本正在移到系统回收站，完成后会自动更新列表');
   }
 });
 versionDialog.addEventListener('close', cancelFabricApiConfirmation);
@@ -2051,6 +2047,13 @@ if (minecraft?.onVerifyProgress) {
 function updateLaunchButtonState() {
   const selectedProfile = versionSelect.value;
   if (launchRequestActive || javaFixActive) return;
+  if (versionDeleteActive) {
+    launchButton.disabled = true;
+    launchButton.classList.remove('is-launching');
+    launchLabel.textContent = '正在删除版本';
+    launchHint.textContent = '等待系统回收站完成';
+    return;
+  }
   if (selectedProfile && activeGameProfiles.has(gameProcessKey(selectedProfile))) {
     launchButton.disabled = true;
     launchButton.classList.remove('is-launching');
@@ -2217,7 +2220,7 @@ document.addEventListener('drop', async (event) => {
     showToast('请拖入 Mod .jar，或 Modrinth .mrpack / CurseForge .zip 整合包');
     return;
   }
-  if (modImportActive || versionDownloadActive || modpackInstallActive || launchRequestActive || javaFixActive) {
+  if (modImportActive || versionDownloadActive || versionDeleteActive || modpackInstallActive || launchRequestActive || javaFixActive) {
     showToast('请先等待当前任务完成后再导入');
     return;
   }
@@ -2276,7 +2279,7 @@ async function repairSelectedVersion(profileId, directory = currentGameDirectory
 }
 
 async function launchSelectedVersion() {
-  if (launchRequestActive) return;
+  if (launchRequestActive || versionDeleteActive) return;
   if (!versionSelect.value) {
     gameStatus.textContent = '请先安装并选择游戏版本';
     statusBadge.textContent = 'READY';

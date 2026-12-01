@@ -5,7 +5,7 @@
     let installationActive = false;
     const renderedLoaders = new Map();
     const { state, document, minecraft, delay, fallbackLocalVersionResult, fallbackLoaderResult, fallbackVersionResult,
-      loaderNames, versionSelect, versionCatalog, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter,
+      loaderNames, versionSelect, versionCatalog, versionCatalogCards, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter,
       versionEmpty, refreshVersionsButton, downloadVersionButton, deleteVersionButton, clearVersionSelectionButton,
       gameStatus, statusBadge, activeGameProfiles, rememberedSelectedGame, rememberSelectedGame, gameProcessKey,
       updateLaunchButtonState, refreshJavaReadiness, versionTypeName, readableError, showToast, cancelFabricApiConfirmation } = context;
@@ -304,7 +304,7 @@
     }
 
     async function loadLoaderCatalog(force = false) {
-      if (state.versionDownloadActive) return;
+      if (state.versionDownloadActive || state.versionDeleteActive) return;
       const gameVersion = selectedRemoteVersion();
       updateLoaderTypeOptions(gameVersion);
       const loaderType = loaderTypeSelect.value;
@@ -413,6 +413,14 @@
       const loaderType = loaderTypeSelect.value;
       const loader = selectedLoaderVersion();
       const busy = Boolean(state.versionDownloadActive || state.fabricApiConfirmationActive || state.versionDeleteActive || state.versionVerifyActive);
+      if (versionCatalog) versionCatalog.disabled = busy;
+      versionSearch.disabled = busy;
+      versionTypeFilter.disabled = busy;
+      versionCatalogCards?.setAttribute?.('aria-busy', String(busy));
+      versionCatalogCards?.querySelectorAll?.('.version-card').forEach((card) => {
+        card.disabled = card.dataset.unavailable === 'true' || busy;
+        card.classList?.toggle('is-disabled', card.disabled);
+      });
       const localOnlyUnavailable = Boolean(version?.localOnly && loaderType === 'vanilla' && !loader?.profileId);
       if (refreshVersionsButton) refreshVersionsButton.disabled = busy || Boolean(state.versionCatalogLoading);
       loaderTypeSelect.disabled = !version || busy;
@@ -436,12 +444,13 @@
           const target = loaderType === 'vanilla' ? '原版'
             : `${loaderNames[loaderType] ?? loaderType}${loader ? ` ${loader.version}` : ''}`;
           const availability = state.versionDownloadActive ? '正在安装'
-            : state.fabricApiConfirmationActive ? '等待安装确认'
-              : !loader ? (state.loaderCatalogLoading ? '正在获取加载器版本' : '暂无可用加载器')
-                : loader.installed ? '已安装，可直接使用'
-                  : localOnlyUnavailable ? '仅本地，可选择已安装加载器'
-                  : loader.repair || (version.localFilesPresent && version.complete === false && loaderType === 'vanilla')
-                    ? '文件不完整，安装时补齐' : '待安装';
+            : state.versionDeleteActive ? '正在删除'
+              : state.fabricApiConfirmationActive ? '等待安装确认'
+                : !loader ? (state.loaderCatalogLoading ? '正在获取加载器版本' : '暂无可用加载器')
+                  : loader.installed ? '已安装，可直接使用'
+                    : localOnlyUnavailable ? '仅本地，可选择已安装加载器'
+                      : loader.repair || (version.localFilesPresent && version.complete === false && loaderType === 'vanilla')
+                        ? '文件不完整，安装时补齐' : '待安装';
           summary = `Minecraft ${version.id} · ${target} · ${availability}`;
         }
         context.versionSelectionSummary.textContent = summary;
@@ -460,6 +469,10 @@
       }
       if (state.versionDownloadActive) {
         downloadVersionButton.textContent = '正在安装';
+        return;
+      }
+      if (state.versionDeleteActive) {
+        downloadVersionButton.textContent = '正在删除';
         return;
       }
       if (localOnlyUnavailable) {
@@ -481,6 +494,82 @@
       downloadVersionButton.textContent = loaderType === 'vanilla'
         ? (version.localFilesPresent && version.complete === false ? '补齐游戏文件' : '下载原版')
         : `安装 ${loaderNames[loaderType]}`;
+    }
+
+    function renderVersionCards(groups, selectedId) {
+      if (!versionCatalogCards?.replaceChildren || !document?.createElement) return;
+      versionCatalogCards.replaceChildren();
+      for (const group of groups) {
+        if (!group.versions.length) continue;
+        const section = document.createElement('section');
+        section.className = 'version-card-group';
+        section.setAttribute?.('role', 'group');
+        section.setAttribute?.('aria-label', group.label);
+        const heading = document.createElement('h3');
+        heading.className = 'version-card-group-title';
+        heading.textContent = `${group.label}（${group.versions.length}）`;
+        section.append(heading);
+        const grid = document.createElement('div');
+        grid.className = 'version-card-grid';
+        for (const item of group.versions) {
+          const { version, details, disabled } = item;
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'version-card';
+          card.dataset.versionId = version.id;
+          card.dataset.unavailable = String(disabled);
+          card.disabled = disabled;
+          card.setAttribute?.('role', 'option');
+          card.setAttribute?.('aria-selected', String(version.id === selectedId));
+          card.tabIndex = version.id === selectedId ? 0 : -1;
+          if (version.id === selectedId) card.classList?.add('is-selected');
+          if (disabled) card.classList?.add('is-disabled');
+          const header = document.createElement('span');
+          header.className = 'version-card-heading';
+          const title = document.createElement('strong');
+          title.className = 'version-card-title';
+          title.textContent = version.id;
+          const type = document.createElement('span');
+          type.className = 'version-card-type';
+          type.textContent = versionTypeName(version.type);
+          header.append(title, type);
+          const info = document.createElement('span');
+          info.className = 'version-card-info';
+          const cardDetails = details.filter((detail) => detail !== type.textContent);
+          if (!version.installed && !version.localFilesPresent && !details.includes('已装加载器')) cardDetails.push('可下载');
+          const releasedAt = Date.parse(version.releaseTime);
+          if (Number.isFinite(releasedAt)) cardDetails.push(`发布日期 ${new Date(releasedAt).toISOString().slice(0, 10)}`);
+          info.textContent = cardDetails.join(' · ');
+          card.append(header, info);
+          card.addEventListener?.('click', () => {
+            if (card.disabled) return;
+            versionCatalog.value = version.id;
+            versionCatalogCards.querySelectorAll?.('.version-card').forEach((other) => {
+              const selected = other === card;
+              other.classList?.toggle('is-selected', selected);
+              other.setAttribute?.('aria-selected', String(selected));
+              other.tabIndex = selected ? 0 : -1;
+            });
+            versionCatalog.dispatchEvent?.(new Event('change', { bubbles: true }));
+          });
+          card.addEventListener?.('keydown', (event) => {
+            if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+            const cards = [...(versionCatalogCards.querySelectorAll?.('.version-card') ?? [])]
+              .filter((other) => !other.disabled);
+            const current = cards.indexOf(card);
+            const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
+            const index = event.key === 'Home' ? 0 : event.key === 'End' ? cards.length - 1
+              : Math.max(0, Math.min(cards.length - 1, current + step));
+            if (!cards[index]) return;
+            event.preventDefault();
+            cards[index].focus();
+            cards[index].click();
+          });
+          grid.append(card);
+        }
+        section.append(grid);
+        versionCatalogCards.append(section);
+      }
     }
 
     function renderVersionCatalog(preferredId) {
@@ -547,10 +636,12 @@
         { label: '待修复', versions: repairVersions },
         { label: '可下载', versions: availableVersions }
       ];
+      const cardGroups = [];
       for (const group of groups) {
         if (!group.versions.length) continue;
         const optionGroup = document.createElement('optgroup');
         optionGroup.label = `${group.label}（${group.versions.length}）`;
+        const cards = [];
         for (const version of group.versions) {
           const option = document.createElement('option');
           option.value = version.id;
@@ -565,9 +656,11 @@
           if (version.localOnly) details.push('仅本地');
           option.textContent = `${version.id}  ·  ${details.join(' · ')}`;
           option.disabled = version.localOnly === true && !version.profileId && !version.installed && !installedBaseIds.has(version.id);
+          cards.push({ version, details, disabled: option.disabled });
           optionGroup.append(option);
         }
         versionCatalog.append(optionGroup);
+        cardGroups.push({ label: group.label, versions: cards });
       }
 
       const preferredOption = [...versionCatalog.options]
@@ -579,8 +672,43 @@
         versionCatalog.selectedIndex = firstEnabledOption ? firstEnabledOption.index : -1;
       }
 
+      renderVersionCards(cardGroups, versionCatalog.value);
       renderVersionCatalogStatus();
       updateVersionAction();
+    }
+
+    function applyProfileDeletion(profileId, preferredVersionId, preferredLoaderVersion) {
+      // A new scan may have begun while the dialog was closed, including after
+      // switching away from this directory and back during a slow recycle.
+      state.localProfilesLoadToken += 1;
+      state.localProfilesLoadingPromise = undefined;
+      state.localProfilesLoaded = false;
+      context.cancelRequest?.('local-profiles');
+      versionSelect.classList?.remove('startup-placeholder');
+      versionSelect.setAttribute?.('aria-busy', 'false');
+      state.localProfiles = state.localProfiles.filter((profile) => profile.profileId !== profileId);
+      const clearDeleted = (versions) => versions.filter((version) => !(version.localOnly && version.id === profileId))
+        .map((version) => version.id === profileId || version.profileId === profileId
+          ? { ...version, installed: false, complete: false, localFilesPresent: false, profileId: undefined }
+          : version);
+      // The online response also contains a disk snapshot. Clear its flags so
+      // merging a later local scan cannot restore a profile that was recycled.
+      if (onlineCatalog) onlineCatalog = clearDeleted(onlineCatalog);
+      state.remoteVersions = clearDeleted(state.remoteVersions);
+      state.loaderVersions = state.loaderVersions.filter((loader) => !(loader.localOnly && loader.profileId === profileId))
+        .map((loader) => loader.profileId === profileId
+          ? { ...loader, installed: false, repair: false, profileId: undefined } : loader);
+      renderLocalProfileOptions();
+      renderVersionCatalog(preferredVersionId);
+      const previousLoaderType = loaderTypeSelect.value;
+      updateLoaderTypeOptions(selectedRemoteVersion());
+      const reloadLoaders = selectedRemoteVersion()?.id !== preferredVersionId || previousLoaderType !== loaderTypeSelect.value;
+      if (reloadLoaders) {
+        seedLoaderCatalogWithLocalProfiles();
+      } else {
+        renderLoaderCatalog(preferredLoaderVersion);
+      }
+      return reloadLoaders;
     }
 
     function invalidateVersionCatalogForDirectoryChange() {
@@ -611,6 +739,7 @@
       state.loaderVersions = [];
       state.versionCatalogLoaded = false;
       versionCatalog.replaceChildren();
+      versionCatalogCards?.replaceChildren?.();
       loaderVersionSelect.replaceChildren();
       versionEmpty.textContent = '游戏目录已切换，打开版本列表时将重新检查已安装版本';
       updateLaunchButtonState();
@@ -628,7 +757,7 @@
     }
 
     async function loadVersionCatalog(force = false) {
-      if (state.versionCatalogLoading || state.versionDownloadActive) {
+      if (state.versionCatalogLoading || state.versionDownloadActive || state.versionDeleteActive) {
         return;
       }
 
@@ -692,7 +821,7 @@
     return { selectedRemoteVersion, renderLocalProfileOptions, loadLocalProfiles, localBaseProfiles,
       seedCatalogWithLocalProfiles, mergeRemoteAndLocalVersions, selectedLoaderVersion, localLoaderVersions,
       seedLoaderCatalogWithLocalProfiles, renderLoaderCatalog, loadLoaderCatalog, updateVersionAction,
-      renderVersionCatalog, invalidateVersionCatalogForDirectoryChange, reloadLocalProfilesForDirectoryChange, loadVersionCatalog };
+      renderVersionCatalog, applyProfileDeletion, invalidateVersionCatalogForDirectoryChange, reloadLocalProfilesForDirectoryChange, loadVersionCatalog };
   }
   const exported = { createVersionCatalogUi };
   if (typeof module === 'object' && module.exports) module.exports = exported;

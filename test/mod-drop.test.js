@@ -14,7 +14,7 @@ function fixture(importModFile = async () => {}) {
     modpackDropOverlay: {}, modpackDragDepth: 1,
     filesApi: { getPath: file => file.path }, minecraft: { importModFile },
     versionSelect: { value: 'instance-selected' },
-    versionDownloadActive: false, modpackInstallActive: false, launchRequestActive: false,
+    versionDownloadActive: false, versionDeleteActive: false, modpackInstallActive: false, launchRequestActive: false,
     javaFixActive: false,
     showToast: message => messages.push(message), readableError: error => error.message,
     installDroppedModpack: async file => packs.push(file)
@@ -69,4 +69,18 @@ test('file drops cannot start imports before launcher preparation finishes', asy
   await f.drop(['pack.mrpack']);
   assert.deepEqual(calls, []);
   assert.deepEqual(f.packs, []);
+});
+
+test('recycling a version blocks Mod and modpack drops until the operation completes', async () => {
+  const calls = [];
+  const f = fixture(async (...args) => calls.push(args));
+  f.context.versionDeleteActive = true;
+  await f.drop(['mod.jar']);
+  await f.drop(['pack.mrpack']);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(f.packs, []);
+  assert.match(f.messages.at(-1), /等待当前任务/);
+  f.context.versionDeleteActive = false;
+  await f.drop(['mod.jar']);
+  assert.equal(calls.length, 1);
 });

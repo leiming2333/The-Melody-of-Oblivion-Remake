@@ -243,15 +243,16 @@
             <div class="version-toolbar">
               <input id="versionSearch" type="search" aria-label="搜索 Minecraft 版本" placeholder="搜索版本，例如 1.21.1" autocomplete="off" />
               <select id="versionTypeFilter" aria-label="版本类型">
-                <option value="release">正式版</option>
+                <option value="release" selected>正式版</option>
                 <option value="snapshot">快照版</option>
                 <option value="installed">已安装</option>
                 <option value="old">远古版本</option>
-                <option value="all" selected>全部版本</option>
+                <option value="all">全部版本</option>
               </select>
             </div>
 
-            <select id="versionCatalog" class="version-catalog" size="6" aria-label="可用 Minecraft 版本" aria-describedby="versionEmpty"></select>
+            <div id="versionCatalogCards" class="version-catalog-cards" role="listbox" aria-label="可用 Minecraft 版本" aria-describedby="versionEmpty"></div>
+            <select id="versionCatalog" class="version-catalog-native" size="6" aria-label="可用 Minecraft 版本" aria-describedby="versionEmpty"></select>
             <p id="versionEmpty" class="version-empty" role="status">点击刷新以获取 Minecraft 版本列表</p>
 
             <div class="loader-toolbar">

@@ -50,6 +50,7 @@ function registerMinecraftIpc({
   createFabricApiCatalog = () => require('./background-services').createFabricApiCatalog()
 }) {
   const activeDownloads = new Map();
+  let versionDeletionActive = false;
   const gameProcesses = new (require('./game-process-registry').GameProcessRegistry)();
   // Keep the launcher hidden until every game started from it has exited. A
   // launcher can be rebound to another game directory while an older game is
@@ -151,7 +152,8 @@ function registerMinecraftIpc({
     const registryId = `${event.sender.id}:${kind}:${taskId}`;
     const javaTask = kind === 'java-runtime';
     const group = taskGroup(kind);
-    if ([...activeDownloads.values()].some((task) => taskGroup(task.kind) === group)) {
+    if ((versionDeletionActive && group === 'installation')
+        || [...activeDownloads.values()].some((task) => taskGroup(task.kind) === group)) {
       throw createTaskError('TASK_BUSY', javaTask ? 'Java 运行环境正在下载中' : '请先等待当前安装完成或取消');
     }
     const controller = new AbortController();
@@ -195,7 +197,7 @@ function registerMinecraftIpc({
   }
 
   function installationActive() {
-    return [...activeDownloads.values()].some((task) => taskGroup(task.kind) === 'installation');
+    return versionDeletionActive || [...activeDownloads.values()].some((task) => taskGroup(task.kind) === 'installation');
   }
 
   ipcMain.handle('minecraft:list-versions', async (_event, options = {}) => {
@@ -445,13 +447,26 @@ function registerMinecraftIpc({
     }, options)
   ));
 
-  ipcMain.handle('minecraft:delete-version', async (_event, profileId) => {
+  ipcMain.handle('minecraft:delete-version', async (_event, profileId, options = {}) => {
     if (installationActive()) {
-      throw new Error('请先等待下载完成或取消下载，再删除游戏版本');
+      throw new Error('请先等待当前安装或删除完成，再删除游戏版本');
     }
-    await ensureMinecraftServices();
-    if (gameProcesses.isBusy(gameDirectory)) throw new Error('请先关闭当前目录中运行的游戏，再删除游戏版本');
-    return services.versionManager.deleteProfile(profileId);
+    // Reserve the mutation before reading settings. The version dialog may be
+    // closed while the OS recycle operation is still running.
+    versionDeletionActive = true;
+    try {
+      let binding;
+      await ensureMinecraftServices(undefined, undefined, (selected) => { binding = selected; });
+      const { directory, services: selectedServices } = binding;
+      if (options.expectedGameDirectory && (typeof options.expectedGameDirectory !== 'string'
+          || path.relative(directory, options.expectedGameDirectory) !== '')) {
+        throw createTaskError('GAME_DIRECTORY_CHANGED', '游戏目录已改变，请重新选择版本后删除');
+      }
+      if (gameProcesses.isBusy(directory)) throw new Error('请先关闭当前目录中运行的游戏，再删除游戏版本');
+      return await selectedServices.versionManager.deleteProfile(profileId);
+    } finally {
+      versionDeletionActive = false;
+    }
   });
 
   registerTaskHandler(ipcMain, 'minecraft:launch-version', async (event, profileId) => {
@@ -467,6 +482,7 @@ function registerMinecraftIpc({
     // switch the shared current-directory pointer after this await completes.
     await ensureMinecraftServices(settings, undefined, (selected) => { binding = selected; });
     const { directory: launchDirectory, services: launchServices } = binding;
+    if (versionDeletionActive) throw new Error('请先等待游戏版本删除完成，再启动游戏');
     const requestedTargetId = String(profileId ?? '');
     const directoryGames = gameProcesses.forDirectory(launchDirectory);
     const preparingKey = `preparing:${requestedTargetId}`;

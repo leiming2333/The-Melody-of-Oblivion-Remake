@@ -63,7 +63,7 @@ contextBridge.exposeInMainWorld('launcherEnvironment', {
     cancelDownload: (options = {}) => invokeTask('minecraft:cancel-download', options),
     verifyVersion: (versionId) => ipcRenderer.invoke('minecraft:verify-version', versionId),
     repairVersion: (targetId, options = {}) => invokeTask('minecraft:repair-version', targetId, options),
-    deleteVersion: (profileId) => ipcRenderer.invoke('minecraft:delete-version', profileId),
+    deleteVersion: (profileId, options = {}) => ipcRenderer.invoke('minecraft:delete-version', profileId, options),
     launchVersion: (profileId) => invokeTask('minecraft:launch-version', profileId),
     listMods: targetId => ipcRenderer.invoke('minecraft:list-mods', targetId),
     setModEnabled: (targetId, name, enabled) => ipcRenderer.invoke('minecraft:set-mod-enabled', targetId, name, enabled),
