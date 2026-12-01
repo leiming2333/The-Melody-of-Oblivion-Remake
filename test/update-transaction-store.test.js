@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { TransactionStore, transactionPaths } = require('../src/main/updater/transaction-store');
+const { TransactionStore, transactionPaths, archivedBackupPath } = require('../src/main/updater/transaction-store');
 
 async function fixture(t, platform = 'win32') {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-journal-retry-'));
@@ -19,6 +19,15 @@ async function fixture(t, platform = 'win32') {
   await store.save(record);
   return { store, record };
 }
+
+test('backup archive is separate from the scratch directory and keeps the journal path compatible', async (t) => {
+  const { store, record } = await fixture(t);
+  const archive = archivedBackupPath(store.target, record.id, store.platform);
+  assert.equal(archive, path.join(path.dirname(record.stagingRoot), 'backups', `${record.id}.old`));
+  assert.equal(record.backupPath, `${store.target}.old-${record.id}`);
+  await assert.rejects(store.save({ ...record, backupPath: archive }), /路径无效/);
+  assert.throws(() => archivedBackupPath(store.target, '../personal', store.platform), /标识无效/);
+});
 
 test('Windows journal reads recover from transient busy and permission locks', async (t) => {
   const { store, record } = await fixture(t);

@@ -9,7 +9,7 @@ const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { EventEmitter } = require('node:events');
 const { UpdateManager, downloadToFile } = require('../src/main/updater/update-manager');
-const { TransactionStore, transactionPaths } = require('../src/main/updater/transaction-store');
+const { TransactionStore, transactionPaths, archivedBackupPath } = require('../src/main/updater/transaction-store');
 const { waitForHelper, macReplacementScript, startWindowsHelper } = require('../src/main/updater/install-helper');
 const { prepareMacUpdate, readMachOArchitectures } = require('../src/main/updater/macos-preparation');
 
@@ -139,15 +139,35 @@ test('prepared transactions survive restart; Linux waits for install and keeps e
   assert.equal(await fs.readFile(firstRecord.backupPath, 'utf8'), '1.0.0');
   const next = await fixture(t, { directory: first.directory, target: first.target, version: '2.0.0', nextVersion: '3.0.0', keep: true });
   assert.equal((await next.manager.confirmHealthy()).rollbackAvailable, true);
-  assert.equal(await fs.readFile(firstRecord.backupPath, 'utf8'), '1.0.0');
+  const firstArchive = archivedBackupPath(first.target, firstRecord.id, 'linux');
+  assert.equal(await fs.readFile(firstArchive, 'utf8'), '1.0.0');
+  await assert.rejects(fs.stat(firstRecord.backupPath), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(firstRecord.stagingRoot), { code: 'ENOENT' });
   await next.manager.check();
   const secondRecord = { ...next.manager.transaction };
   await next.manager.install();
   const current = await fixture(t, { directory: first.directory, target: first.target, version: '3.0.0', keep: true });
   await current.manager.confirmHealthy();
-  await assert.rejects(fs.stat(firstRecord.backupPath), { code: 'ENOENT' });
-  assert.equal(await fs.readFile(secondRecord.backupPath, 'utf8'), '2.0.0');
-  assert.equal((await current.manager.initialize()).rollbackVersion, '2.0.0');
+  await assert.rejects(fs.stat(firstArchive), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(secondRecord.backupPath), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(archivedBackupPath(first.target, secondRecord.id, 'linux'), 'utf8'), '2.0.0');
+  const restarted = await fixture(t, { directory: first.directory, target: first.target, version: '3.0.0', keep: true });
+  const restartedState = await restarted.manager.initialize();
+  assert.equal(restartedState.rollbackAvailable, true);
+  assert.equal(restartedState.rollbackVersion, '2.0.0');
+  await restarted.manager.recover('rollback');
+  assert.equal(await fs.readFile(first.target, 'utf8'), '2.0.0');
+});
+
+test('choosing to keep the current version removes the prepared update after a restart', async (t) => {
+  const first = await fixture(t, { platform: 'win32' });
+  await first.manager.check();
+  const { stagingRoot } = first.manager.transaction;
+  const restored = await fixture(t, { platform: 'win32', directory: first.directory, target: first.target, keep: true });
+  assert.equal((await restored.manager.initialize()).recovery.phase, 'prepared');
+  assert.equal((await restored.manager.recover('keep-current')).status, 'idle');
+  await assert.rejects(fs.stat(stagingRoot), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(first.target, 'utf8'), '1.0.0');
 });
 
 test('unconfirmed startup reports recovery, does not roll back by time, and can restore the known backup', async (t) => {
@@ -210,9 +230,15 @@ test('macOS prepares one validated bundle with ditto and preserves local data', 
 });
 
 test('macOS read-only application location falls back to manual installation without quitting', async (t) => {
-  const { manager, calls, target } = await fixture(t, { platform: 'darwin' });
+  const { manager, calls, target, directory } = await fixture(t, { platform: 'darwin' });
+  const dataHome = path.join(directory, 'data-home');
+  const linkedHome = path.join(directory, 'linked-home');
+  await fs.mkdir(dataHome);
+  await fs.symlink(dataHome, linkedHome, 'junction');
+  manager.app.getPath = () => path.join(linkedHome, 'profile');
   await fs.mkdir(target);
   await manager.check();
+  const downloadedZip = manager.updateFilePath;
   manager.fileSystem = { ...fs, mkdir: async (directory, options) => {
     if (path.basename(directory).startsWith('.melody-write-')) throw Object.assign(new Error('read only'), { code: 'EROFS' });
     return fs.mkdir(directory, options);
@@ -220,6 +246,9 @@ test('macOS read-only application location falls back to manual installation wit
   const state = await manager.install();
   assert.equal(state.status, 'downloaded'); assert.equal(state.installAction, 'open-folder');
   assert.match(state.manualInstallReason, /不可写/); assert.equal(calls.quit, 0);
+  assert.equal(await fs.readFile(downloadedZip, 'utf8'), '2.0.0');
+  assert.equal((await manager.recover('keep-current')).status, 'idle');
+  await assert.rejects(fs.stat(path.dirname(downloadedZip)), { code: 'ENOENT' });
 });
 
 test('macOS rejects wrong bundle identity and architecture before helper handoff', async (t) => {
@@ -281,10 +310,12 @@ test('real streaming cancellation closes the file before returning', async (t) =
   await assert.rejects(fs.stat(target), { code: 'ENOENT' });
 });
 
-test('real Windows helper commits a unique backup and persists awaiting-health before relaunch', { skip: process.platform !== 'win32' }, async (t) => {
-  const { manager, target } = await fixture(t, { platform: 'win32' });
+test('real Windows helper commits a backup that healthy startup archives and removes from beside the EXE', { skip: process.platform !== 'win32' }, async (t) => {
+  const { manager, target, directory } = await fixture(t, { platform: 'win32' });
   await manager.check();
   const record = manager.transaction;
+  record.backupSha256 = digest('1.0.0');
+  await manager.store.save(record);
   const { replacementScript } = require('../src/main/updater/windows-replacement');
   const script = replacementScript(record.sourcePath, target, 0x7fffffff, { backupPath: record.backupPath,
     journalPath: manager.store.filePath, transactionId: record.id, ready: true }).replaceAll(
@@ -295,6 +326,11 @@ test('real Windows helper commits a unique backup and persists awaiting-health b
   assert.equal(await fs.readFile(record.backupPath, 'utf8'), '1.0.0');
   await manager.store.load();
   assert.equal(manager.store.latest().phase, 'awaiting-health');
+  const next = await fixture(t, { platform: 'win32', directory, target, version: '2.0.0', keep: true });
+  assert.equal((await next.manager.confirmHealthy()).rollbackAvailable, true);
+  assert.equal(await fs.readFile(archivedBackupPath(target, record.id, 'win32'), 'utf8'), '1.0.0');
+  await assert.rejects(fs.stat(record.backupPath), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(record.stagingRoot), { code: 'ENOENT' });
 });
 
 test('managed download rejects a junction redirecting the staging root', { skip: process.platform !== 'win32' }, async (t) => {

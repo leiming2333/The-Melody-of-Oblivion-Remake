@@ -23,6 +23,11 @@ function transactionPaths(target, id, platform) {
   };
 }
 
+function archivedBackupPath(target, id, platform) {
+  const { stagingRoot } = transactionPaths(target, id, platform);
+  return path.join(path.dirname(stagingRoot), 'backups', `${id}.old`);
+}
+
 async function assertManagedAncestors(fileSystem, entryPath, root) {
   if (!fileSystem.lstat) return;
   const relative = path.relative(path.resolve(root), path.resolve(entryPath));
@@ -129,4 +134,4 @@ class TransactionStore {
   latest() { return this.records.at(-1) ?? null; }
 }
 
-module.exports = { TransactionStore, identity, transactionPaths, assertManagedAncestors };
+module.exports = { TransactionStore, identity, transactionPaths, archivedBackupPath, assertManagedAncestors };

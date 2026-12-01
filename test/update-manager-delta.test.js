@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { readdirSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -109,6 +110,12 @@ async function fixture(t, { patch = true, corruptPatch = false, currentFile = nu
 
 test('prefers a verified delta patch and hands the exact target to the existing transaction', async t => {
   const f = await fixture(t);
+  const notifyReady = f.manager.onUpdateReady;
+  let filesAtReady;
+  f.manager.onUpdateReady = (version, action) => {
+    filesAtReady = readdirSync(path.dirname(f.manager.updateFilePath));
+    notifyReady(version, action);
+  };
   const state = await f.manager.check();
   assert.equal(state.status, 'downloaded');
   assert.equal(state.message.includes('增量更新'), true);
@@ -120,7 +127,11 @@ test('prefers a verified delta patch and hands the exact target to the existing 
   assert.equal(f.manager.transaction.fromVersion, '1.9.3');
   assert.equal(f.manager.transaction.toVersion, '1.9.4');
   assert.deepEqual(f.calls.ready, [{ version: '1.9.4', action: 'relaunch' }]);
-  assert.equal((await fs.readdir(path.dirname(f.manager.updateFilePath))).some(name => name.endsWith('.patch')), false);
+  assert.deepEqual(filesAtReady, [targetName]);
+  assert.deepEqual(await fs.readdir(path.dirname(f.manager.updateFilePath)), [targetName]);
+  assert.equal((await f.manager.check()).status, 'downloaded');
+  assert.equal(f.calls.downloads.length, 1);
+  assert.deepEqual(await fs.readdir(path.dirname(f.manager.transaction.stagingRoot)), [f.manager.transaction.id]);
 });
 
 test('falls back from a missing R2 patch mirror to GitHub without using the full package', async t => {
@@ -160,6 +171,8 @@ test('falls back to the full package when the patch bytes are corrupt or the man
   assert.equal((await corrupted.manager.check()).status, 'downloaded');
   assert.match(corrupted.calls.downloads.at(-1), /full\.exe$/);
   assert.deepEqual(await fs.readFile(corrupted.manager.updateFilePath), corrupted.newBytes);
+  const fullStage = path.dirname(corrupted.manager.updateFilePath);
+  assert.deepEqual(await fs.readdir(path.dirname(fullStage)), [path.basename(fullStage)]);
 
   const absent = await fixture(t, { patch: false });
   assert.equal((await absent.manager.check()).status, 'downloaded');
@@ -194,14 +207,19 @@ test('macOS retains one verified zip base and removes older cached versions', as
 test('cancelling a delta download returns to available without starting a full download', async t => {
   const f = await fixture(t);
   let started;
+  let stagingDirectory;
   const urls = [];
   const waiting = new Promise(resolve => { started = resolve; });
-  f.manager.downloadFile = (url, _path, _progress, options) => new Promise((_resolve, reject) => {
+  f.manager.downloadFile = async (url, filePath, _progress, options) => {
     urls.push(url);
-    started();
-    options.signal.addEventListener('abort', () => reject(
-      Object.assign(new Error('aborted'), { name: 'AbortError', code: 'ABORT_ERR' })), { once: true });
-  });
+    stagingDirectory = path.dirname(filePath);
+    await fs.writeFile(filePath, f.patchBytes.subarray(0, 16));
+    return new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(
+        Object.assign(new Error('aborted'), { name: 'AbortError', code: 'ABORT_ERR' })), { once: true });
+      started();
+    });
+  };
   const checking = f.manager.check();
   await waiting;
   await f.manager.cancel();
@@ -209,6 +227,31 @@ test('cancelling a delta download returns to available without starting a full d
   assert.equal(state.status, 'available');
   assert.match(state.message, /取消/);
   assert.deepEqual(urls, [`https://downloads.melodyoblivion.xyz/patches/v1.9.4/${patchName}`]);
+  await assert.rejects(fs.stat(stagingDirectory), { code: 'ENOENT' });
+});
+
+test('a rejected staging junction is left alone during delta fallback', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t);
+  const external = path.join(f.root, 'personal-files');
+  const melody = path.join(path.dirname(f.oldPath), 'Melody');
+  const junction = path.join(melody, 'updates');
+  await fs.mkdir(external);
+  await fs.mkdir(melody);
+  await fs.symlink(external, junction, 'junction');
+  const removedPaths = [];
+  f.manager.fileSystem = {
+    ...fs,
+    rm: async (filePath, options) => {
+      removedPaths.push(filePath);
+      return fs.rm(filePath, options);
+    }
+  };
+
+  const state = await f.manager.check();
+  assert.equal(state.status, 'error');
+  assert.equal(state.errorCode, 'UPDATE_UNSAFE_PATH');
+  assert.deepEqual(f.calls.downloads, []);
+  assert.deepEqual(removedPaths, []);
 });
 
 test('patch downloads use release mirrors, never the package proxy', () => {

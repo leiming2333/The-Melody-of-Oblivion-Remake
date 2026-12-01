@@ -12,6 +12,7 @@ const { hashFile } = require('./release-assets.cjs');
 const { verify, runtimeArch } = require('./verify-packaged.cjs');
 const { UpdateManager } = require('../src/main/updater/update-manager');
 const { startInstallHelper } = require('../src/main/updater/install-helper');
+const { archivedBackupPath } = require('../src/main/updater/transaction-store');
 const run = promisify(execFile);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -41,6 +42,15 @@ async function waitUntil(read, message, timeout = 180000) {
     const result = await read();
     if (result) return result;
     await pause(200);
+  }
+  throw new Error(message);
+}
+
+async function assertMissing(filename, message) {
+  try { await fs.lstat(filename); }
+  catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
   }
   throw new Error(message);
 }
@@ -243,9 +253,13 @@ async function verifyUpgrade({ target: targetId, artifact, previousArtifact, rep
       await healthy.confirmHealthy();
       await healthy.store.load();
       if (healthy.store.latest().phase !== 'confirmed') throw new Error('Healthy startup was not confirmed');
-      if (generation && await fs.lstat(records[0].backupPath).then(() => true, () => false)) throw new Error('Older managed backup was not cleaned after healthy confirmation');
-      if (await hashInstallation(record.backupPath) !== beforeHash) throw new Error('Current recovery backup was removed');
-      records.push({ ...record, smoke: report, installedHash: await hashInstallation(installation) });
+      const backupArchive = archivedBackupPath(record.targetPath, record.id, record.platform);
+      if (await hashInstallation(backupArchive) !== beforeHash) throw new Error('Current recovery archive differs from the previous installation');
+      await assertMissing(record.backupPath, 'Backup was left beside the installation after healthy confirmation');
+      await assertMissing(record.stagingRoot, 'Staging directory was left after healthy confirmation');
+      if (target.platform === 'darwin') await assertMissing(path.dirname(record.downloadPath), 'Downloaded ZIP was left after healthy confirmation');
+      if (generation) await assertMissing(records[0].backupArchive, 'Older recovery archive was not cleaned after healthy confirmation');
+      records.push({ ...record, backupArchive, smoke: report, installedHash: await hashInstallation(installation) });
     }
     const report = { ok: true, target: target.id, version, artifact: target.filename,
       artifactSha256: packageHash, previousFixtureSha256: originalHash,

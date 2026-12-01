@@ -11,7 +11,7 @@ const {
   isPublicBlobUrl, isStableRelease, isTrustedCdnUrl, isTrustedObjectStorageUrl,
   withBlobDownloads, withObjectStorageDownloads
 } = require('../../shared/release-metadata');
-const { TransactionStore, identity, transactionPaths, assertManagedAncestors } = require('./transaction-store');
+const { TransactionStore, identity, transactionPaths, archivedBackupPath, assertManagedAncestors } = require('./transaction-store');
 const { startInstallHelper, startWindowsHelper } = require('./install-helper');
 const { downloadToFile } = require('./update-downloader');
 const { rankDownloadCandidates } = require('./update-source-selector');
@@ -271,8 +271,8 @@ class UpdateManager {
         await store.load();
         const record = store.latest();
         if (record?.phase === 'confirmed') {
-          const backup = await this.fileSystem.lstat?.(record.backupPath).catch(() => null);
-          this.setState({ rollbackAvailable: Boolean(backup && !backup.isSymbolicLink()), rollbackVersion: record.fromVersion });
+          const backup = await this.findBackup(record);
+          this.setState({ rollbackAvailable: Boolean(backup), rollbackVersion: record.fromVersion });
         }
         if (record && !['confirmed', 'rolled-back', 'abandoned'].includes(record.phase)) {
           this.transaction = record;
@@ -557,6 +557,15 @@ class UpdateManager {
     return { store, id, managed, directory, targetPath: path.join(directory, asset.name) };
   }
 
+  async prepareDownloadDirectory({ store, directory }) {
+    if (store) await assertManagedAncestors(this.fileSystem, directory, this.downloadRoot(store));
+    await this.fileSystem.mkdir(directory, { recursive: true });
+  }
+
+  downloadRoot(store) {
+    return path.dirname(this.platform === 'darwin' ? store.filePath : store.target);
+  }
+
   async tryDeltaDownload(asset, signal) {
     let manifest;
     try { manifest = await this.fetchPatchManifest(signal); }
@@ -592,17 +601,17 @@ class UpdateManager {
     const base = await this.currentPatchBase(asset);
     if (!base || base.sha256 !== patch.fromSha256) return null;
 
-    const { store, id, managed, directory, targetPath } = this.downloadContext(asset);
-    const patchPath = `${targetPath}.patch`;
-    const temporaryPatch = `${patchPath}.part`;
+    const context = this.downloadContext(asset);
+    const { store, id, managed, directory, targetPath } = context;
+    const temporaryPatch = store ? `${targetPath}.patch.part` : `${targetPath}.${id}.patch.part`;
+    const outputPath = store ? targetPath : `${targetPath}.${id}.part`;
+    let directoryReady = false;
+    let prepared = false;
     this.setState({ status: 'downloading', progress: 0, manualInstallReason: null, recovery: null,
       message: '正在下载增量补丁 0%' });
     try {
-      if (store) await assertManagedAncestors(this.fileSystem, directory, this.platform === 'darwin'
-        ? path.dirname(store.filePath) : path.dirname(store.target));
-      await this.fileSystem.mkdir(directory, { recursive: true });
-      await this.fileSystem.rm(temporaryPatch, { force: true }).catch(() => {});
-      await this.fileSystem.rm(patchPath, { force: true }).catch(() => {});
+      await this.prepareDownloadDirectory(context);
+      directoryReady = true;
       await this.assertEnoughStorage(directory, Number(asset.size) + patch.size);
       throwIfAborted(signal);
       const cdnPatchUrl = this.patchCdnUrl(this.release?.tag_name, patch.name);
@@ -620,10 +629,12 @@ class UpdateManager {
         }
       });
       throwIfAborted(signal);
-      await this.fileSystem.rename(temporaryPatch, patchPath);
+      const patchData = await this.fileSystem.readFile(temporaryPatch);
+      const removePatch = () => this.fileSystem.rm(temporaryPatch, { force: true });
+      await (store ? store.retryFileAccess(removePatch) : removePatch());
       this.setState({ status: 'verifying', progress: 100, message: '正在应用增量补丁…' });
       const result = await applyDeltaPatch({
-        oldPath: base.path, patchData: await this.fileSystem.readFile(patchPath), destPath: targetPath,
+        oldPath: base.path, patchData, destPath: outputPath,
         expectedSize: asset.size, expectedSha256: expectedSha256, signal,
         onBytes: (bytes) => {
           if (signal.aborted) return;
@@ -631,12 +642,12 @@ class UpdateManager {
           this.setState({ status: 'verifying', progress: applied, message: `正在应用增量补丁 ${applied}%` });
         }
       });
-      const actualSha256 = await this.verifyDownloadedFile(asset, targetPath, signal, expectedSha256);
+      const actualSha256 = await this.verifyDownloadedFile(asset, outputPath, signal, expectedSha256);
       if (actualSha256 !== result.sha256) throw new Error('增量补丁输出 SHA-256 不一致');
-      if (this.platform === 'linux') await this.fileSystem.chmod(targetPath, 0o755);
+      if (this.platform === 'linux') await this.fileSystem.chmod(outputPath, 0o755);
       if (this.platform === 'darwin') {
         await this.preserveMacPatchBase(asset, this.release?.tag_name ?? this.state.availableVersion,
-          targetPath, actualSha256);
+          outputPath, actualSha256);
       }
       throwIfAborted(signal);
       if (store) {
@@ -649,7 +660,8 @@ class UpdateManager {
         };
         await store.save(record);
         this.transaction = record;
-      }
+      } else await this.fileSystem.rename(outputPath, targetPath);
+      prepared = true;
       this.updateFilePath = targetPath;
       this.downloadedSha256 = actualSha256;
       this.setState({
@@ -662,9 +674,6 @@ class UpdateManager {
       this.onUpdateReady?.(this.state.availableVersion, this.state.installAction);
       return this.publicState();
     } catch (error) {
-      await this.fileSystem.rm(temporaryPatch, { force: true }).catch(() => {});
-      await this.fileSystem.rm(patchPath, { force: true }).catch(() => {});
-      await this.fileSystem.rm(targetPath, { force: true }).catch(() => {});
       if (signal.aborted || isAbortError(error)) {
         if (this.transaction?.sha256) {
           this.setState({ status: 'downloaded', progress: 100, installAction: 'relaunch',
@@ -676,8 +685,13 @@ class UpdateManager {
       }
       return null;
     } finally {
-      await this.fileSystem.rm(temporaryPatch, { force: true }).catch(() => {});
-      await this.fileSystem.rm(patchPath, { force: true }).catch(() => {});
+      if (directoryReady && !prepared) {
+        if (store) await this.removeOwned(directory, { recursive: true, root: this.downloadRoot(store) });
+        else {
+          await this.fileSystem.rm(temporaryPatch, { force: true }).catch(() => {});
+          await this.fileSystem.rm(outputPath, { force: true }).catch(() => {});
+        }
+      }
     }
   }
 
@@ -774,7 +788,7 @@ class UpdateManager {
       return this.setState({ status: 'unavailable', message: '开发模式不检查更新' });
     }
     await this.initialize();
-    if (this.state.recovery || ['checking', 'downloading', 'verifying', 'preparing', 'installing'].includes(this.state.status)) return this.publicState();
+    if (this.state.recovery || ['checking', 'downloading', 'verifying', 'downloaded', 'preparing', 'installing'].includes(this.state.status)) return this.publicState();
     this.setState({ status: 'checking', progress: 0, message: '正在检查启动器更新…' });
     try {
       const release = await this.fetchLatestRelease();
@@ -932,26 +946,16 @@ class UpdateManager {
   }
 
   async performDownload(asset, signal) {
-    let directory = this.getUpdateDirectory();
-    const store = this.ensureStore();
-    const id = crypto.randomUUID();
-    let record = null;
-    if (store) {
-      const managed = transactionPaths(store.target, id, this.platform);
-      directory = this.platform === 'darwin'
-        ? path.join(path.dirname(store.filePath), 'packages', id) : managed.stagingRoot;
-      record = { id, platform: this.platform, arch: this.arch, fromVersion: this.state.currentVersion,
-        toVersion: this.state.availableVersion, targetPath: store.target, ...managed,
-        phase: 'prepared', createdAt: new Date().toISOString(), error: '' };
-    }
-    const targetPath = path.join(directory, asset.name);
+    const context = this.downloadContext(asset);
+    const { store, id, managed, directory, targetPath } = context;
     const temporaryPath = `${targetPath}.part`;
+    let directoryReady = false;
+    let prepared = false;
     this.setState({ status: 'downloading', progress: 0, manualInstallReason: null,
       recovery: null, message: '正在后台下载更新 0%' });
     try {
-      if (store) await assertManagedAncestors(this.fileSystem, directory, this.platform === 'darwin'
-        ? path.dirname(store.filePath) : path.dirname(store.target));
-      await this.fileSystem.mkdir(directory, { recursive: true });
+      await this.prepareDownloadDirectory(context);
+      directoryReady = true;
       await this.assertEnoughStorage(directory, asset.size);
       throwIfAborted(signal);
       const expectedSha256 = await this.expectedSha256For(asset, signal);
@@ -978,38 +982,37 @@ class UpdateManager {
         }
       });
       throwIfAborted(signal);
-      await this.fileSystem.rename(temporaryPath, targetPath);
-      this.updateFilePath = targetPath;
-      this.downloadedSha256 = sha256;
-      if (this.platform === 'linux') await this.fileSystem.chmod(targetPath, 0o755);
+      if (this.platform === 'linux') await this.fileSystem.chmod(temporaryPath, 0o755);
       if (this.platform === 'darwin') {
         await this.preserveMacPatchBase(asset, this.release?.tag_name ?? this.state.availableVersion,
-          targetPath, sha256);
+          temporaryPath, sha256);
       }
-      if (record) {
-        record = { ...record, sourcePath: targetPath, downloadPath: targetPath, sha256,
+      throwIfAborted(signal);
+      await this.fileSystem.rename(temporaryPath, targetPath);
+      if (store) {
+        const record = { id, platform: this.platform, arch: this.arch, fromVersion: this.state.currentVersion,
+          toVersion: this.state.availableVersion, targetPath: store.target, ...managed,
+          phase: 'prepared', createdAt: new Date().toISOString(), error: '',
+          sourcePath: targetPath, downloadPath: targetPath, sha256,
           signature: this.signatureFor(asset) };
         await store.save(record);
         this.transaction = record;
       }
-      throwIfAborted(signal);
+      prepared = true;
+      this.updateFilePath = targetPath;
+      this.downloadedSha256 = sha256;
       this.setState({
         status: 'downloaded',
         progress: 100,
-        installAction: this.platform === 'darwin' && !record ? 'open-folder' : 'relaunch',
-        message: this.platform === 'darwin' && !record
+        installAction: this.platform === 'darwin' && !store ? 'open-folder' : 'relaunch',
+        message: this.platform === 'darwin' && !store
           ? '新版本已下载，请解压压缩包并替换旧版本'
           : '新版本已就绪，重启启动器即可完成更新'
       });
       this.onUpdateReady?.(this.state.availableVersion, this.state.installAction);
     } catch (error) {
-      await this.fileSystem.rm?.(temporaryPath, { force: true }).catch(() => {});
       if (signal.aborted || isAbortError(error)) {
-        if (record?.sha256) {
-          this.setState({ status: 'downloaded', progress: 100, installAction: 'relaunch', message: '更新已就绪，安装准备已取消' });
-        } else {
-          this.setState({ status: 'available', progress: 0, message: '更新下载已取消，可重新下载' });
-        }
+        this.setState({ status: 'available', progress: 0, message: '更新下载已取消，可重新下载' });
         return this.publicState();
       }
       const code = errorCode(error);
@@ -1028,6 +1031,11 @@ class UpdateManager {
                   ? message
                   : `更新下载失败：${message}`;
       this.setState({ status: 'error', errorCode: code || 'UPDATE_DOWNLOAD_FAILED', message: friendly });
+    } finally {
+      if (directoryReady && !prepared) {
+        if (store) await this.removeOwned(directory, { recursive: true, root: this.downloadRoot(store) });
+        else await this.fileSystem.rm?.(temporaryPath, { force: true }).catch(() => {});
+      }
     }
     return this.publicState();
   }
@@ -1160,26 +1168,69 @@ class UpdateManager {
     if (this.platform !== 'darwin' && await this.hashFile(record.targetPath) !== record.sha256) {
       return this.setState({ status: 'error', recovery: this.recoveryFor(record), message: '当前启动器文件与更新记录不符，已保留恢复备份' });
     }
-    record.phase = 'confirmed'; record.confirmedAt = new Date().toISOString(); record.error = '';
-    await store.save(record);
+    const alreadyConfirmed = record.phase === 'confirmed';
+    if (!alreadyConfirmed) {
+      record.phase = 'confirmed'; record.confirmedAt = new Date().toISOString(); record.error = '';
+      await store.save(record);
+    }
+    const backup = await this.archiveBackup(store, record);
+    await this.cleanupConfirmed(store, record);
+    if (alreadyConfirmed) return this.publicState();
     this.transaction = null;
     this.updateFilePath = null;
     this.setState({ status: 'current', recovery: null, availableVersion: null, installAction: null,
-      rollbackAvailable: true, rollbackVersion: record.fromVersion,
+      rollbackAvailable: Boolean(backup), rollbackVersion: record.fromVersion,
       message: `已完成更新 ${this.state.currentVersion}` });
-    await this.cleanupConfirmed(store, record);
     return this.publicState();
   }
 
-  async removeOwned(targetPath, { recursive = false } = {}) {
+  async backupExists(record, backupPath) {
+    try {
+      await assertManagedAncestors(this.fileSystem, backupPath, path.dirname(record.targetPath));
+      const stat = await this.fileSystem.lstat(backupPath);
+      return this.platform === 'darwin' ? stat.isDirectory() : stat.isFile();
+    } catch { return false; }
+  }
+
+  async findBackup(record) {
+    const archived = archivedBackupPath(record.targetPath, record.id, this.platform);
+    if (await this.backupExists(record, archived)) return archived;
+    return await this.backupExists(record, record.backupPath) ? record.backupPath : null;
+  }
+
+  async backupMatches(record, backupPath) {
+    return this.platform === 'darwin' || (record.backupSha256
+      && await this.hashFile(backupPath).then((hash) => hash === record.backupSha256, () => false));
+  }
+
+  async archiveBackup(store, record) {
+    const current = await this.findBackup(record);
+    if (current !== record.backupPath || !await this.backupMatches(record, current)) return current;
+    const archived = archivedBackupPath(record.targetPath, record.id, this.platform);
+    try {
+      await assertManagedAncestors(this.fileSystem, archived, path.dirname(record.targetPath));
+      const occupied = await this.fileSystem.lstat(archived).then(() => true, (error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return false;
+      });
+      if (occupied) return current;
+      await this.fileSystem.mkdir(path.dirname(archived), { recursive: true });
+      // Both paths are on the installation volume. The journal retains its old
+      // path format for launchers that may still read it after a rollback.
+      await store.retryFileAccess(() => this.fileSystem.rename(current, archived));
+      return archived;
+    } catch { return current; }
+  }
+
+  async removeOwned(targetPath, { recursive = false, root = path.dirname(this.store.target) } = {}) {
     if (!this.fileSystem.lstat) return;
     const inspect = async (entryPath) => {
       const stat = await this.fileSystem.lstat(entryPath);
       if (stat.isSymbolicLink()) {
         if (this.platform !== 'darwin') throw new Error('受管路径包含符号链接，已跳过清理');
-        const root = await this.fileSystem.realpath(targetPath);
+        const resolvedRoot = await this.fileSystem.realpath(targetPath);
         const resolved = await this.fileSystem.realpath(entryPath);
-        if (!resolved.startsWith(`${root}${path.sep}`)) throw new Error('受管路径包含外部链接');
+        if (!resolved.startsWith(`${resolvedRoot}${path.sep}`)) throw new Error('受管路径包含外部链接');
         return;
       }
       if (stat.isDirectory()) {
@@ -1187,17 +1238,9 @@ class UpdateManager {
       }
     };
     try {
-      // Also refuse an ancestor junction redirecting an otherwise ordinary child.
-      let parent = path.dirname(targetPath);
-      const stop = path.dirname(this.store.target);
-      while (parent !== path.dirname(parent)) {
-        const stat = await this.fileSystem.lstat(parent);
-        if (stat.isSymbolicLink()) return;
-        if (identity(parent, this.platform) === identity(stop, this.platform)) break;
-        parent = path.dirname(parent);
-      }
+      await assertManagedAncestors(this.fileSystem, targetPath, root);
       await inspect(targetPath);
-      await this.fileSystem.rm(targetPath, { recursive, force: true });
+      await this.store.retryFileAccess(() => this.fileSystem.rm(targetPath, { recursive, force: true }));
     } catch {
       // Locked or unrecognized paths are retried after a later healthy startup.
     }
@@ -1207,14 +1250,20 @@ class UpdateManager {
     for (const record of store.records) {
       if (!store.valid(record) || !['confirmed', 'rolled-back', 'abandoned', 'failed'].includes(record.phase)) continue;
       if (record.id !== current.id) {
-        let unchanged = this.platform === 'darwin';
-        if (!unchanged && record.backupSha256) {
-          unchanged = await this.hashFile(record.backupPath).then((hash) => hash === record.backupSha256, () => false);
+        for (const backupPath of [record.backupPath, archivedBackupPath(record.targetPath, record.id, this.platform)]) {
+          if (await this.backupExists(record, backupPath) && await this.backupMatches(record, backupPath)) {
+            await this.removeOwned(backupPath, { recursive: this.platform === 'darwin' });
+          }
         }
-        if (unchanged) await this.removeOwned(record.backupPath, { recursive: this.platform === 'darwin' });
       }
-      await this.removeOwned(record.stagingRoot, { recursive: true });
-      if (this.platform === 'darwin' && record.downloadPath) await this.removeOwned(path.dirname(record.downloadPath), { recursive: true });
+      await this.cleanupStaging(record);
+    }
+  }
+
+  async cleanupStaging(record) {
+    await this.removeOwned(record.stagingRoot, { recursive: true });
+    if (this.platform === 'darwin' && record.downloadPath && !record.rollbackOf) {
+      await this.removeOwned(path.dirname(record.downloadPath), { recursive: true, root: this.downloadRoot(this.store) });
     }
   }
 
@@ -1232,7 +1281,9 @@ class UpdateManager {
       if (record.toVersion === this.state.currentVersion && record.phase === 'awaiting-health') return this.confirmHealthy();
       record.phase = 'abandoned'; record.error = '';
       await store.save(record);
+      await this.cleanupStaging(record);
       this.transaction = null;
+      this.updateFilePath = null;
       return this.setState({ status: 'idle', recovery: null, installAction: null, message: '已保留当前版本，可重新检查更新' });
     }
     if (action === 'retry') {
@@ -1258,10 +1309,9 @@ class UpdateManager {
       return this.install();
     }
     if (action !== 'rollback') throw new Error('更新恢复操作无效');
-    await assertManagedAncestors(this.fileSystem, record.backupPath, path.dirname(record.targetPath));
-    const backup = await this.fileSystem.lstat(record.backupPath);
-    if (backup.isSymbolicLink() || (this.platform === 'darwin' ? !backup.isDirectory() : !backup.isFile())) throw new Error('上一版本备份无效');
-    if (this.platform !== 'darwin' && record.backupSha256 && await this.hashFile(record.backupPath) !== record.backupSha256) {
+    const backupPath = await this.findBackup(record);
+    if (!backupPath) throw new Error('上一版本备份无效');
+    if (record.backupSha256 && !await this.backupMatches(record, backupPath)) {
       throw new Error('上一版本备份内容已发生变化，无法自动恢复');
     }
     const restored = { ...record, id: crypto.randomUUID(), rollbackOf: record.id, fromVersion: this.state.currentVersion,
@@ -1270,8 +1320,8 @@ class UpdateManager {
     await assertManagedAncestors(this.fileSystem, restored.stagingRoot, path.dirname(record.targetPath));
     await this.fileSystem.mkdir(restored.stagingRoot, { recursive: true });
     restored.sourcePath = path.join(restored.stagingRoot, path.basename(record.targetPath));
-    if (this.platform === 'darwin') await this.fileSystem.cp(record.backupPath, restored.sourcePath, { recursive: true, dereference: false });
-    else await this.fileSystem.copyFile(record.backupPath, restored.sourcePath, fsConstants.COPYFILE_EXCL);
+    if (this.platform === 'darwin') await this.fileSystem.cp(backupPath, restored.sourcePath, { recursive: true, dereference: false });
+    else await this.fileSystem.copyFile(backupPath, restored.sourcePath, fsConstants.COPYFILE_EXCL);
     restored.downloadPath = restored.sourcePath;
     restored.sha256 = this.platform === 'darwin' ? record.sha256 : await this.hashFile(restored.sourcePath);
     await store.save(restored);
