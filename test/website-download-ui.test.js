@@ -191,19 +191,21 @@ test('download HTML includes the verification gate and does not publish a direct
   assert.doesNotMatch(html, /id="download-button"[^>]*href=/);
   for (const target of targets) assert.ok(html.includes(`value="${target}"`));
   for (const url of [
-    'https://pan.baidu.com/s/1Vl9HrV07wQXbHRvHnyqC0A?pwd=2333',
-    'https://pan.baidu.com/s/1FXccyrw0VI93lefYu2i2nQ?pwd=2333',
-    'https://pan.baidu.com/s/1ic0OzXT28sITeLHuE-FG-w?pwd=2333',
-    'https://pan.baidu.com/s/1346_XbYBw1fyeFT7h4pavg?pwd=2333',
-    'https://pan.baidu.com/s/18IMi-o8Hi7o_5Qq5kt_IpA?pwd=2333',
-    'https://pan.baidu.com/s/1Io_mueE1z1RHGWr9g3VJDg?pwd=2333',
-    'https://pan.baidu.com/s/1tghBkgFUBBC_6kK8hcA3LA?pwd=2333',
-    'https://pan.baidu.com/s/1U2XLcC79bmWB3lsAarlkXg?pwd=2333'
+    'https://pan.baidu.com/s/1bTGf-K73QRb89r8oAu2xvg?pwd=2333',
+    'https://pan.baidu.com/s/1-xcpl0vBL-Cu3ZVKVvX0Ow?pwd=2333',
+    'https://pan.baidu.com/s/10a17KMl7gIyhSw1ICprO4A?pwd=2333',
+    'https://pan.baidu.com/s/1LO2qLy5sZp3G7GOb-z6VhA?pwd=2333',
+    'https://pan.baidu.com/s/1tKuxa3Qt0y-X57a5-ikASg?pwd=2333',
+    'https://pan.baidu.com/s/1Hdpm-3QT0in1Zu5fZUA7iw?pwd=2333',
+    'https://pan.baidu.com/s/1gEErtV2DCoH6CMQ-jcaLTg?pwd=2333',
+    'https://pan.baidu.com/s/1mOj36qziBie0YMLlD0ZbHw?pwd=2333'
   ]) assert.ok(html.includes(url));
-  assert.ok(html.includes('https://wwayi.lanzoum.com/iE8J84fp5euj'));
-  assert.ok(html.includes('https://wwayi.lanzoum.com/iMm454fp4uhg'));
-  assert.ok(html.includes('<code>dywd</code>'));
-  assert.ok(html.includes('<code>gpqs</code>'));
+  for (const url of [
+    'https://wwayi.lanzoum.com/i5SaV4i26x5e',
+    'https://wwayi.lanzoum.com/io2MW4i26xuj',
+    'https://wwayi.lanzoum.com/i8yFp4i26vwj'
+  ]) assert.ok(html.includes(url));
+  assert.equal((html.match(/<code>2333<\/code>/g) ?? []).length, 4);
 });
 
 test('a verified click completes real parallel Range reads and saves only the checked Blob', async () => {
