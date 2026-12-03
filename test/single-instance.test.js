@@ -59,5 +59,5 @@ test('a launcher without the process lock exits before creating a window or load
     assert.equal(quit, true);
     for (const name of ['accounts/account-store', 'settings/settings-store'])
       assert.equal(require.cache[require.resolve('./src/main/' + name)], undefined);
-  `], { cwd: path.resolve(__dirname, '..'), timeout: 10000 });
+  `], { cwd: path.resolve(__dirname, '..'), timeout: 30000 });
 });

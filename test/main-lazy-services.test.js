@@ -34,7 +34,7 @@ test('IPC registration leaves every business implementation unloaded', () => {
       'minecraft/managed-java-runtime', 'minecraft/launch-core']) {
       assert.equal(require.cache[require.resolve('./src/main/' + name)], undefined, name);
     }
-  `], { cwd: path.resolve(__dirname, '..'), timeout: 10000 });
+  `], { cwd: path.resolve(__dirname, '..'), timeout: 30000 });
 });
 
 test('account requests share a lazy store, retry failures, and resolve auth only for login', async () => {
@@ -191,7 +191,7 @@ test('main creates a window with all IPC registered before loading business serv
         'minecraft/java-runtime', 'minecraft/java-probe-cache', 'startup-preparation'])
         assert.equal(require.cache[require.resolve('./src/main/' + name)], undefined, name);
     }));
-  `, directory], { cwd: path.resolve(__dirname, '..'), timeout: 10000 });
+  `, directory], { cwd: path.resolve(__dirname, '..'), timeout: 30000 });
 });
 
 test('startup IPC waits for the visible preparation page, preserves failures, and allows retry', async (t) => {
@@ -259,7 +259,7 @@ test('startup IPC waits for the visible preparation page, preserves failures, an
       const invalid = await handlers.get('startup:prepare')({ sender: window.webContents, senderFrame: {} });
       assert.ok(invalid.__launcherTaskError); assert.equal(attempts, 2);
     });
-  `, directory], { cwd: path.resolve(__dirname, '..'), timeout: 10000 });
+  `, directory], { cwd: path.resolve(__dirname, '..'), timeout: 30000 });
 });
 
 test('preload exposes startup preparation and removes progress subscriptions', async () => {

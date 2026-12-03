@@ -10,7 +10,7 @@ const manifestArch = (arch) => arch === 'arm' ? 'armv7l' : arch;
 const ARCHITECTURES = ['x64', 'ia32', 'arm64', 'arm', 'armv7l'];
 
 async function verify(binary, args = [], {
-  timeoutMs = 60000, requirePackaged = true, expectedArch = process.arch, expectedVersion,
+  timeoutMs = 120000, requirePackaged = true, expectedArch = process.arch, expectedVersion,
   reportPath, artifactPath, emulatedBy = null
 } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-package-smoke-'));

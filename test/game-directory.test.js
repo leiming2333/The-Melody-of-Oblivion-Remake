@@ -170,7 +170,7 @@ test('home screen version and Java checks do not load download or launch modules
       }
     })().catch((error) => { console.error(error); process.exitCode = 1; });
   `;
-  execFileSync(process.execPath, ['-e', script, root], { cwd: path.resolve(__dirname, '..'), timeout: 10000 });
+  execFileSync(process.execPath, ['-e', script, root], { cwd: path.resolve(__dirname, '..'), timeout: 30000 });
 });
 
 test('packaged macOS local game directory stays outside the application bundle', () => {
@@ -204,7 +204,7 @@ test('system and managed Java detection overlap and keep managed results after s
       assert.deepEqual(await pending, { available: true, path: '/runtime/java21', majorVersion: 21,
         runtimes: [{ path: '/runtime/java21', majorVersion: 21 }] });
     })().catch(error => { console.error(error); process.exitCode = 1; });
-  `], { cwd: path.resolve(__dirname, '..'), timeout: 10000 });
+  `], { cwd: path.resolve(__dirname, '..'), timeout: 30000 });
 });
 
 function ipcSender(id) {

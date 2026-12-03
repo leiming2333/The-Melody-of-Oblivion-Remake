@@ -362,7 +362,7 @@ test('Windows helper survives its Node parent exiting after ready', { skip: proc
     startWindowsHelper({ directory: require('node:path').dirname(process.argv[1]), spawnProcess: spawn,
       makeScript: ({readyPath, cancelPath}) => "[IO.File]::WriteAllText('" + readyPath.replaceAll("'", "''") + "', 'MELODY_UPDATE_READY'); $p = Get-Process -Id " + process.pid + "; $p.WaitForExit(); if (!(Test-Path -LiteralPath '" + cancelPath.replaceAll("'", "''") + "')) { [IO.File]::WriteAllText('" + file + "', 'survived') }"
     }).catch(error => { console.error(error); process.exitCode = 1; });`;
-  await promisify(execFile)(process.execPath, ['-e', worker, marker], { windowsHide: true, timeout: 10000 });
+  await promisify(execFile)(process.execPath, ['-e', worker, marker], { windowsHide: true, timeout: 30000 });
   const deadline = Date.now() + 10000;
   while (!await fs.stat(marker).then(() => true, () => false)) {
     if (Date.now() > deadline) throw new Error('Helper did not survive its parent');

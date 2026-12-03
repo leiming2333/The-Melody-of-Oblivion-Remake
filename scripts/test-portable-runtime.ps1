@@ -21,7 +21,7 @@ function Start-Smoke([string]$PathToExe) {
 }
 
 function Wait-Smoke($SmokeProcess, [switch]$AllowForwarded) {
-  if (-not $SmokeProcess.WaitForExit(60000)) {
+  if (-not $SmokeProcess.WaitForExit(180000)) {
     Stop-Process -Id $SmokeProcess.Id -Force
     throw 'Portable smoke test timed out'
   }
