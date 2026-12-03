@@ -1,5 +1,5 @@
 // Offline browser acceptance. All HTTPS requests are intercepted in an isolated
-// Electron session. Only synthetic installer bytes are saved, never executed.
+// Electron session. Only synthetic download bytes are saved, never executed.
 const { app, BrowserWindow, session } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -21,8 +21,7 @@ const hash = createHash('sha256').update(bytes).digest('hex');
 const targets = ['Windows-x64', 'Windows-ia32', 'Windows-arm64', 'macOS-arm64', 'macOS-x64',
   'Linux-x64', 'Linux-arm64', 'Linux-armv7l'];
 const assets = targets.map(target => {
-  const extension = target.startsWith('Windows') ? '.exe' : target.startsWith('macOS') ? '.zip' : '.AppImage';
-  const name = `The-Melody-of-Oblivion-Remake-${target}${extension}`;
+  const name = `The-Melody-of-Oblivion-Remake-${target}.zip`;
   return { name, size: bytes.length, digest: `sha256:${hash}`, object_storage_verified: true,
     object_storage_download_url: `https://downloads.melodyoblivion.xyz/releases/${tag}/${name}`,
     browser_download_url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${tag}/${name}` };
@@ -287,6 +286,7 @@ async function main() {
   await click('[data-fixture-turnstile]');
   await waitFor("document.querySelector('#download-progress-text').textContent.includes('已校验')");
   const file = await fileSaved;
+  assert.equal(path.basename(file), 'The-Melody-of-Oblivion-Remake-Windows-x64.zip');
   const saved = await fs.readFile(file);
   assert.equal(saved.length, bytes.length);
   assert.equal(createHash('sha256').update(saved).digest('hex'), hash);
@@ -308,7 +308,7 @@ async function main() {
   assert.equal(state.authorizations, 2);
   assert.equal(state.verifiedTokens, 2);
   assert.equal(await window.webContents.executeJavaScript('globalThis.__fixtureTurnstile.removed'), 2);
-  const results = ['real browser: repeated downloads reauthorize and save the verified file'];
+  const results = ['real browser: repeated downloads reauthorize and save the verified ZIP'];
 
   for (const mode of ['verification-failed', 'expired', 'corrupt', 'cancel-verification', 'cancel-transfer']) {
     await resetMode(mode);

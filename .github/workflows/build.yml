@@ -5,6 +5,14 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      targets:
+        description: 'For branch builds, enter target IDs separated by commas, e.g. windows-x64,linux-arm64. Use all for every target.'
+        required: false
+        default: 'all'
+        type: string
+env:
+  RELEASE_TARGETS: ${{ github.ref_type == 'branch' && inputs.targets || '' }}
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -14,6 +22,7 @@ jobs:
     outputs:
       build: ${{ steps.matrix.outputs.build }}
       smoke: ${{ steps.matrix.outputs.smoke }}
+      has_smoke: ${{ steps.matrix.outputs.has_smoke }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,7 +51,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
       - run: npm run check
       - run: npm test
-      - name: Build isolated package
+      - name: Build platform package and download ZIP
         run: npm run build -- --target ${{ matrix.id }}
         env:
           MELODY_MICROSOFT_CLIENT_ID: ${{ secrets.MELODY_MICROSOFT_CLIENT_ID || '72867f11-f8bf-4086-a502-39039a08970c' }}
@@ -57,17 +66,20 @@ jobs:
           name: ${{ matrix.artifact }}
           path: |
             ${{ matrix.output }}/${{ matrix.filename }}
+            ${{ matrix.archiveFilename != matrix.filename && format('{0}/{1}', matrix.output, matrix.archiveFilename) || '' }}
             ${{ matrix.output }}/build-metadata.json
           if-no-files-found: error
           compression-level: 0
   smoke:
     name: Verify final packages and upgrades
     needs: [targets, build]
+    if: needs.targets.outputs.has_smoke == 'true'
     uses: ./.github/workflows/release-smoke.yml
     with:
       matrix: ${{ needs.targets.outputs.smoke }}
   assemble:
-    needs: [build, smoke]
+    needs: [targets, build, smoke]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.smoke.result == 'success' || (needs.targets.outputs.has_smoke == 'false' && needs.smoke.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     env:
       RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
@@ -82,14 +94,16 @@ jobs:
           path: release-input
           pattern: dist-*
       - uses: actions/download-artifact@v4
+        if: needs.targets.outputs.has_smoke == 'true'
         with:
           path: smoke-input
           pattern: smoke-*
-      - name: Verify complete asset set and build manifest
+      - name: Verify selected packages and build manifest
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "$RELEASE_TAG" ]; then export RELEASE_TAG=$(node -p "'v' + require('./package.json').version"); fi
+          mkdir -p smoke-input
           node scripts/release-assets.cjs release-input release-verified smoke-input
       - name: Find previous stable release for delta patches
         if: github.ref_type == 'tag'
@@ -178,7 +192,7 @@ jobs:
           path: release-published
       - name: Publish verified draft or verify immutable existing release
         run: node scripts/publish-release.cjs release-published
-      - name: Sync all eight verified packages to R2, with Blob fallback
+      - name: Sync verified packages and download ZIPs to R2, with Blob fallback
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || vars.R2_BUCKET_NAME }}

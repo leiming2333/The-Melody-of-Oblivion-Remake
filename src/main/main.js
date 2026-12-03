@@ -19,6 +19,8 @@ const iconFile = process.platform === 'win32' ? 'app-icon.ico'
   : process.platform === 'darwin' ? 'app-icon.icns'
   : 'app-icon.png';
 const appIconPath = path.join(__dirname, '../renderer/assets', iconFile);
+const windowsAppId = 'com.melodyofoblivion.launcher';
+const launcherTitle = '忘却的旋律启动器';
 const windowReadiness = new WeakMap();
 const preparedWindows = new WeakSet();
 let backgroundInitialized = false;
@@ -33,7 +35,7 @@ if (isSmokeTest) {
   process.env.PORTABLE_EXECUTABLE_DIR = app.getPath('userData');
 }
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.melodyofoblivion.launcher');
+  app.setAppUserModelId(windowsAppId);
 }
 const hasSingleInstanceLock = require('./single-instance').acquireSingleInstance(app, BrowserWindow, createWindow);
 if (!hasSingleInstanceLock) app.quit();
@@ -148,7 +150,7 @@ function createWindow() {
     autoHideMenuBar: true,
     backgroundColor: '#00000000',
     icon: appIconPath,
-    title: '忘却的旋律启动器',
+    title: launcherTitle,
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
@@ -162,8 +164,21 @@ function createWindow() {
   windowHealth.track(mainWindow);
   windowReadiness.set(mainWindow, new Promise((resolve) => { resolveShown = resolve; }));
   if (process.platform !== 'darwin') {
-    // Reapply after the native window appears so Windows refreshes its taskbar button.
+    // Refresh the icon after the native window becomes visible.
     mainWindow.on('show', () => mainWindow.setIcon(appIconPath));
+  }
+  if (process.platform === 'win32') {
+    if (app.isPackaged) {
+      // Explorer needs the original portable EXE to show its icon and relaunch it.
+      const launcherExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+      mainWindow.setAppDetails({
+        appId: windowsAppId,
+        appIconPath: launcherExe,
+        relaunchCommand: `"${launcherExe}"`,
+        relaunchDisplayName: launcherTitle
+      });
+    }
+    mainWindow.once('show', () => mainWindow.setSkipTaskbar(false));
   }
   mainWindow.loadURL(rendererUrl);
 

@@ -12,8 +12,7 @@ const tag = 'v1.9.3';
 const targets = ['Windows-x64', 'Windows-ia32', 'Windows-arm64', 'macOS-arm64', 'macOS-x64',
   'Linux-x64', 'Linux-arm64', 'Linux-armv7l'];
 
-function releaseAsset(target, overrides = {}) {
-  const extension = target.startsWith('Windows') ? '.exe' : target.startsWith('macOS') ? '.zip' : '.AppImage';
+function releaseAsset(target, overrides = {}, extension = '.zip') {
   const name = `The-Melody-of-Oblivion-Remake-${target}${extension}`;
   return { name, size: 1048576, digest: `sha256:${'a'.repeat(64)}`,
     browser_download_url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${tag}/${name}`,
@@ -110,7 +109,7 @@ async function harness({ release = { tag_name: tag, assets: targets.map(target =
   return { context, element, requests, authorizations, downloadCalls, saved, timers, objectUrls, select, click, cancel };
 }
 
-test('all eight verified R2 targets require the gate and never expose a direct href', async () => {
+test('all eight verified ZIP downloads require the gate and expose a GitHub ZIP link', async () => {
   const h = await harness();
   for (const target of targets) {
     const asset = releaseAsset(target);
@@ -120,8 +119,10 @@ test('all eight verified R2 targets require the gate and never expose a direct h
     assert.equal(button.download, undefined);
     assert.equal(button.disabled, false);
     assert.equal(button.attributes['aria-disabled'], 'false');
+    assert.match(button.querySelector('#download-button-label').textContent, /ZIP/);
     assert.match(h.element('#download-status').textContent, /对象存储/);
     assert.equal(h.element('#download-alternative').href, githubUrl(asset));
+    assert.equal(h.element('#download-alternative').download, asset.name);
     assert.equal(h.element('#download-alternative').hidden, false);
     assert.equal(h.element('#download-turnstile').hidden, true);
   }
@@ -136,6 +137,23 @@ test('all eight verified R2 targets require the gate and never expose a direct h
   h.cancel();
   await new Promise(setImmediate);
   assert.equal(h.element('#download-button').disabled, false);
+});
+
+test('Windows and Linux prefer ZIP over native binaries and can download releases without ZIP', async () => {
+  for (const [target, extension] of [['Windows-x64', '.exe'], ['Linux-x64', '.AppImage']]) {
+    const native = releaseAsset(target, {}, extension);
+    const archive = releaseAsset(target);
+    const h = await harness({ release: { tag_name: tag, assets: [native, archive] } });
+    h.select(target);
+    assert.equal(h.element('#download-alternative').href, githubUrl(archive));
+    assert.equal(h.element('#download-alternative').download, archive.name);
+
+    const legacy = await harness({ release: { tag_name: tag, assets: [native] } });
+    legacy.select(target);
+    assert.equal(legacy.element('#download-alternative').href, githubUrl(native));
+    assert.equal(legacy.element('#download-button').disabled, false);
+    assert.match(legacy.element('#download-status').textContent, /原始启动器文件/);
+  }
 });
 
 test('missing or disabled download configuration keeps the verified download button unavailable', async () => {

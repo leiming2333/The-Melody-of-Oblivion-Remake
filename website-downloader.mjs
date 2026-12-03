@@ -144,9 +144,9 @@ export async function downloadReleaseAsset({
   if (!asset || typeof asset.name !== 'string' || !asset.name.trim()
     || /[\\/\u0000-\u001f]/.test(asset.name)
     || !/^sha256:[a-f\d]{64}$/i.test(asset.digest ?? '')) {
-    throw failure('INVALID_ASSET', '缺少可信的安装包信息或 SHA-256，无法安全下载');
+    throw failure('INVALID_ASSET', '缺少可信的下载文件信息或 SHA-256，无法安全下载');
   }
-  const size = positiveInteger(asset.size, '安装包大小');
+  const size = positiveInteger(asset.size, '下载文件大小');
   for (const [name, value] of Object.entries({ probeBytes, probeTimeoutMs, probeConcurrency,
     segmentBytes, concurrency, connectTimeoutMs, stallTimeoutMs, retryDelayMs, slowWindowMs })) positiveInteger(value, name);
   if (!Number.isFinite(slowWarmupMs) || slowWarmupMs < 0

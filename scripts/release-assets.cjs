@@ -4,7 +4,8 @@ const fs = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { targets } = require('./release-targets.cjs');
+const { selectReleaseTargets, targets } = require('./release-targets.cjs');
+const { verifyDownloadArchive } = require('./download-archive.cjs');
 const { versions } = require('./toolchain.cjs');
 const { PATCH_MANIFEST_NAME, readPatchManifest } = require('../src/main/updater/update-patch');
 
@@ -34,17 +35,25 @@ function checksumLines(assets) {
     .map(asset => `${asset.sha256}  ${asset.name}\n`).join('');
 }
 
-async function collectPackages(directory) {
+async function collectPackages(directory, { selectedTargets = targets, includeArchives = false } = {}) {
+  const expected = selectedTargets.map(target => ({ target, name: target.filename }));
+  if (includeArchives) {
+    for (const target of selectedTargets) {
+      if (target.archiveFilename !== target.filename) {
+        expected.push({ target, name: target.archiveFilename, archiveOf: target.filename });
+      }
+    }
+  }
   const files = (await walk(directory)).filter(file => /\.(?:exe|zip|AppImage)$/i.test(file));
-  if (files.length !== targets.length) throw new Error(`Expected ${targets.length} packages, received ${files.length}`);
+  if (files.length !== expected.length) throw new Error(`Expected ${expected.length} packages, received ${files.length}`);
   const packages = [];
-  for (const target of targets) {
-    const matches = files.filter(file => path.basename(file) === target.filename);
-    if (matches.length !== 1) throw new Error(`Missing or duplicate package: ${target.filename}`);
+  for (const item of expected) {
+    const matches = files.filter(file => path.basename(file) === item.name);
+    if (matches.length !== 1) throw new Error(`Missing or duplicate package: ${item.name}`);
     const file = matches[0];
     const stat = await fs.stat(file);
-    if (stat.size <= 0) throw new Error(`Empty release package: ${target.filename}`);
-    packages.push({ target, file, name: target.filename, size: stat.size, sha256: await hashFile(file) });
+    if (stat.size <= 0) throw new Error(`Empty release package: ${item.name}`);
+    packages.push({ ...item, file, size: stat.size, sha256: await hashFile(file) });
   }
   return packages;
 }
@@ -77,27 +86,45 @@ async function verifyPatchManifest(directory, releaseManifest) {
 }
 
 async function verifyManifest(directory, manifest) {
-  if (manifest.schemaVersion !== 1) throw new Error('Unsupported release manifest');
+  if (manifest.schemaVersion !== 1 && manifest.schemaVersion !== 2) throw new Error('Unsupported release manifest');
   assertTag(manifest.tag, manifest.version);
-  const packages = await collectPackages(directory);
-  if (manifest.assets?.length !== targets.length) throw new Error('Incomplete release manifest');
+  const packages = await collectPackages(directory, { includeArchives: manifest.schemaVersion === 2 });
+  if (!Array.isArray(manifest.assets) || manifest.assets.length !== packages.length) throw new Error('Incomplete release manifest');
   for (const item of packages) {
-    const entries = manifest.assets.filter(asset => asset.name === item.name);
+    const entries = manifest.assets.filter(asset => asset?.name === item.name);
     const asset = entries[0];
-    if (entries.length !== 1 || asset.sha256 !== item.sha256 || asset.size !== item.size || asset.target !== item.target.id) throw new Error(`Release manifest mismatch: ${item.name}`);
+    if (entries.length !== 1 || asset.sha256 !== item.sha256 || asset.size !== item.size
+      || asset.target !== item.target.id || asset.archiveOf !== item.archiveOf) throw new Error(`Release manifest mismatch: ${item.name}`);
   }
   return packages;
 }
 
-async function prepareRelease(input, output, { tag, commit, smokeDirectory, version = require('../package.json').version } = {}) {
+async function prepareRelease(input, output, {
+  tag, commit, smokeDirectory, requestedTargets, version = require('../package.json').version
+} = {}) {
   assertTag(tag, version);
   if (!/^[a-f\d]{40}$/i.test(commit || '')) throw new Error('Release requires a full source commit');
   if (path.resolve(input) === path.resolve(output)) throw new Error('Release input and output must differ');
-  const packages = await collectPackages(input);
-  const smokeFiles = await walk(smokeDirectory);
+  const selectedTargets = selectReleaseTargets(requestedTargets);
+  const packages = await collectPackages(input, { selectedTargets, includeArchives: true });
+  const smokeFiles = selectedTargets.some(target => target.smokeRunner) ? await walk(smokeDirectory) : [];
   const assets = [];
   const lockSha256 = await hashFile(path.join(__dirname, '../package-lock.json'));
   for (const item of packages) {
+    if (item.archiveOf) {
+      const nativePackage = assets.find(asset => asset.name === item.archiveOf);
+      const archive = nativePackage.build.archive;
+      if (archive?.name !== item.name || archive.size !== item.size || archive.sha256 !== item.sha256) {
+        throw new Error(`Invalid build archive metadata: ${item.name}`);
+      }
+      await verifyDownloadArchive(item.file, {
+        name: nativePackage.name, size: nativePackage.size, sha256: nativePackage.sha256,
+        executable: item.target.platform === 'linux'
+      });
+      assets.push({ name: item.name, target: item.target.id, platform: item.target.platform, arch: item.target.arch,
+        size: item.size, sha256: item.sha256, archiveOf: item.archiveOf });
+      continue;
+    }
     const metadata = JSON.parse(await fs.readFile(path.join(path.dirname(item.file), 'build-metadata.json'), 'utf8'));
     if (metadata.target !== item.target.id || metadata.version !== version || metadata.commit !== commit || metadata.sourceDirty !== false || metadata.lockSha256 !== lockSha256
       || JSON.stringify(metadata.toolchain) !== JSON.stringify(versions) || metadata.filename !== item.name || metadata.size !== item.size || metadata.sha256 !== item.sha256) throw new Error(`Invalid build metadata: ${item.name}`);
@@ -128,7 +155,7 @@ async function prepareRelease(input, output, { tag, commit, smokeDirectory, vers
     }
     assets.push({ name: item.name, target: item.target.id, platform: item.target.platform, arch: item.target.arch, size: item.size, sha256: item.sha256, build: metadata, smoke, upgrade });
   }
-  const manifest = { schemaVersion: 1, tag, version, commit, lockSha256, toolchain: versions, assets };
+  const manifest = { schemaVersion: 2, tag, version, commit, lockSha256, toolchain: versions, assets };
   await fs.mkdir(output, { recursive: true });
   if ((await fs.readdir(output)).length) throw new Error('Release output directory must be empty');
   for (const item of packages) {
@@ -142,7 +169,8 @@ async function prepareRelease(input, output, { tag, commit, smokeDirectory, vers
 
 if (require.main === module) {
   const [input, output, smokeDirectory] = process.argv.slice(2);
-  prepareRelease(input, output, { tag: process.env.RELEASE_TAG, commit: process.env.GITHUB_SHA, smokeDirectory })
+  prepareRelease(input, output, { tag: process.env.RELEASE_TAG, commit: process.env.GITHUB_SHA, smokeDirectory,
+    requestedTargets: process.env.RELEASE_TARGETS })
     .then(manifest => console.log(`Verified ${manifest.assets.length} final packages for ${manifest.tag}`))
     .catch(error => { console.error(error); process.exitCode = 1; });
 }

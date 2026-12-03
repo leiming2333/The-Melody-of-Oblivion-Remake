@@ -46,7 +46,7 @@ const translations = {
   "guide.scene.answer": "Choose and save a Background scene in Launch settings; scenes do not rotate automatically. Game download sources are also in settings. If this website's launcher download fails, try the GitHub or cloud download links below.",
   "scene.text": "Your world is waiting.<br>Let's go.",
   "download.title": "Your next adventure starts here.",
-  "download.body": "Choose your system and architecture to get the latest build.",
+  "download.body": "Choose your system and architecture. Extract the ZIP before opening the launcher.",
   "download.github": "GitHub repository ↗",
   "download.license": "GNU GPL-3.0 license",
   "download.latest": "Latest release",
@@ -57,7 +57,7 @@ const translations = {
   "download.button": "Verify and download",
   "download.browser": "Downloads use 1 MiB parts and four parallel requests, then verify SHA-256 before saving. Keep this page open.",
   "download.verification": "Complete Cloudflare human verification to start the download.",
-  "download.alternative": "GitHub original download",
+  "download.alternative": "Download from GitHub",
   "download.progress": "Download progress",
   "download.cancel": "Cancel download",
   "download.cloud": "Cloud downloads",
@@ -125,14 +125,16 @@ function detectPlatform() {
 }
 
 function selectedDownloadAsset() {
-  const target = downloadPlatform.value;
-  const extension = target.startsWith("Windows") ? ".exe" : target.startsWith("macOS") ? ".zip" : ".AppImage";
   if (!/^v\d+\.\d+\.\d+$/.test(latestRelease?.tag_name ?? "")
     || latestRelease.draft === true || latestRelease.prerelease === true
     || !Array.isArray(latestRelease.assets)) return null;
-  return latestRelease.assets.find((item) =>
-    item?.name === `The-Melody-of-Oblivion-Remake-${target}${extension}`
-  );
+  const target = downloadPlatform.value;
+  const baseName = `The-Melody-of-Oblivion-Remake-${target}`;
+  const archive = latestRelease.assets.find(item => item?.name === `${baseName}.zip`);
+  if (archive) return archive;
+  const legacyExtension = target.startsWith("Windows-") ? ".exe"
+    : target.startsWith("Linux-") ? ".AppImage" : null;
+  return legacyExtension ? latestRelease.assets.find(item => item?.name === `${baseName}${legacyExtension}`) : null;
 }
 
 function downloadTarget(asset) {
@@ -161,6 +163,8 @@ function updateDownloadLink() {
   document.querySelector("#latest-version").textContent = latestRelease?.tag_name ?? "—";
   const asset = selectedDownloadAsset();
   const target = downloadTarget(asset);
+  const extension = asset?.name.split(".").pop();
+  const fileType = extension === "zip" ? "ZIP" : extension;
   const busy = Boolean(downloadController);
   const configured = downloadAvailability === "available" && Boolean(downloadBaseUrl);
   const enabled = Boolean(target?.verifiedMetadata && configured && !busy);
@@ -173,11 +177,12 @@ function updateDownloadLink() {
       : (english ? "Download in progress…" : "正在下载…")
     : !configured
       ? (english ? "Download temporarily unavailable" : "下载暂不可用")
-      : (english ? "Verify and download" : "验证并下载");
+      : (english ? "Verify and download" : "验证并下载") + (fileType ? ` ${fileType}` : "");
   downloadTurnstile.hidden = !busy || downloadState?.phase !== "authorizing";
   if (target) {
     downloadAlternative.href = target.githubUrl;
     downloadAlternative.download = asset.name;
+    downloadAlternative.textContent = english ? `Download ${fileType} from GitHub` : `从 GitHub 下载 ${fileType}`;
   } else {
     downloadAlternative.removeAttribute("href");
     downloadAlternative.removeAttribute("download");
@@ -187,16 +192,18 @@ function updateDownloadLink() {
   downloadAlternative.hidden = !target;
   const size = Number.isSafeInteger(asset?.size) && asset.size > 0
     ? ` · ${(asset.size / 1048576).toFixed(1)} MB` : "";
+  const legacyNote = fileType && fileType !== "ZIP"
+    ? (english ? " · Original launcher file" : " · 此版本提供原始启动器文件") : "";
   const baseStatus = downloadAvailability === "unavailable"
     ? (english ? "Human verification is unavailable. Use GitHub or the cloud links below." : "真人验证暂不可用，请使用 GitHub 或下方网盘下载。")
     : target && !target.verifiedMetadata
       ? (english ? "Trusted file size or SHA-256 is missing. Use GitHub Releases below." : "缺少可信的文件大小或 SHA-256，请使用下方 GitHub 下载。")
       : target
-        ? `${latestRelease.tag_name}${size} · ${target.objectStorage ? (english ? "Object storage" : "对象存储") : (english ? "GitHub fallback" : "GitHub 回退")} · ${english ? "4 parallel parts + SHA-256" : "4 路分段 + SHA-256"}`
+        ? `${latestRelease.tag_name}${size} · ${target.objectStorage ? (english ? "Object storage" : "对象存储") : (english ? "GitHub fallback" : "GitHub 回退")} · ${english ? "4 parallel parts + SHA-256" : "4 路分段 + SHA-256"}${legacyNote}`
         : releaseLoadFailed
-          ? (english ? "Could not load the download list. Use GitHub Releases or the cloud links below." : "暂时无法读取安装包列表，请使用 GitHub Releases 或下方网盘下载。")
+          ? (english ? "Could not load the download list. Use GitHub Releases or the cloud links below." : "暂时无法读取下载列表，请使用 GitHub Releases 或下方网盘下载。")
           : latestRelease
-            ? (english ? "No build for this platform in the latest release." : "最新版本暂无该平台的安装包。")
+            ? (english ? "No build for this platform in the latest release." : "最新版本暂无该平台的下载文件。")
             : (english ? "Checking the latest release…" : "正在查询最新版本…");
   downloadStatus.textContent = baseStatus;
   renderWebsiteDownload();
@@ -207,7 +214,7 @@ function loadWebsiteAuthorization() {
 }
 
 function loadWebsiteDownloader() {
-  return import("./website-downloader.mjs?v=20261111-segmented");
+  return import("./website-downloader.mjs?v=20261203-zip-downloads");
 }
 
 function renderWebsiteDownload() {

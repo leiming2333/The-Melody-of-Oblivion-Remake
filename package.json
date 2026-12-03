@@ -1,6 +1,6 @@
 {
   "name": "melody-of-oblivion-launcher",
-  "version": "2.3.4",
+  "version": "2.3.5",
   "description": "我的世界忘却的旋律启动器",
   "author": {
     "name": "leiming2333",
@@ -58,6 +58,9 @@
     ],
     "win": {
       "icon": "src/renderer/assets/app-icon.ico",
+      "asarUnpack": [
+        "src/renderer/assets/app-icon.ico"
+      ],
       "artifactName": "The-Melody-of-Oblivion-Remake-Windows-${arch}.${ext}",
       "target": [
         "portable"

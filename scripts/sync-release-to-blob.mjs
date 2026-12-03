@@ -89,6 +89,7 @@ export async function syncRelease(assetDirectory, tag, metadataPath, {
       const contents = await readFile(item.file);
       blob = await putBlob(`releases/${tag}/${item.name}`, contents, {
         access: 'public', addRandomSuffix: false, allowOverwrite: false,
+        ...(item.name.endsWith('.zip') ? { contentType: 'application/zip' } : {}),
         cacheControlMaxAge: 31536000, token
       });
       await verifyBlob(blob, item);

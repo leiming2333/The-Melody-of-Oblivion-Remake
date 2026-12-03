@@ -204,7 +204,8 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
     if (head.status === 404) {
       const body = await readFile(item.file);
       const put = await client.request('PUT', pathname, body, {
-        'if-none-match': '*', 'content-type': 'application/octet-stream',
+        'if-none-match': '*',
+        'content-type': item.name.endsWith('.zip') ? 'application/zip' : 'application/octet-stream',
         'content-disposition': `attachment; filename="${item.name}"`,
         'cache-control': 'public, max-age=31536000, immutable'
       });

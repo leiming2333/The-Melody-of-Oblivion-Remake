@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import releaseTargets from './release-targets.cjs';
 
 const MIB = 1024 * 1024;
 const SITE = 'https://www.melodyoblivion.xyz';
@@ -52,19 +53,21 @@ async function main() {
   const response = await fetch(`${SITE}/api/latest-release`, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`Release metadata HTTP ${response.status}`);
   const release = await response.json();
-  const name = 'The-Melody-of-Oblivion-Remake-Windows-x64.exe';
-  const asset = release.assets?.find(item => item.name === name);
+  const target = releaseTargets.targets.find(item => item.id === 'windows-x64');
+  const asset = [target.archiveFilename, target.filename]
+    .map(name => release.assets?.find(item => item?.name === name)).find(Boolean);
   if (!asset || !/^v\d+\.\d+\.\d+$/.test(release.tag_name) || !Number.isSafeInteger(asset.size)
     || asset.size < rounds * 4 * MIB || !/^sha256:[a-f\d]{64}$/i.test(asset.digest ?? '')) {
     throw new Error('Cannot benchmark unverified release metadata');
   }
+  const { name } = asset;
   const path = `/releases/${release.tag_name}/${name}`;
   const sources = [
     { label: 'R2', url: `https://downloads.melodyoblivion.xyz${path}` },
     { label: 'Blob', url: `${BLOB}${path}` },
     { label: 'GitHub', url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${release.tag_name}/${name}` }
   ].filter(source => !sourceFilter || source.label.toLowerCase() === sourceFilter);
-  console.log(`Read-only sample benchmark: ${release.tag_name}, Windows x64, ${rounds} rounds, 4 MiB per mode/source/round.`);
+  console.log(`Read-only sample benchmark: ${release.tag_name}, ${name}, ${rounds} rounds, 4 MiB per mode/source/round.`);
   console.log('Single mode = one 4 MiB Range; parallel mode = four 1 MiB Ranges. No full installer is saved.');
   const measurements = [];
   const expectedDigests = new Map();

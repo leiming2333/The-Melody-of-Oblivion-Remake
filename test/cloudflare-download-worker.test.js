@@ -86,6 +86,28 @@ test('only pinned protected release paths can invoke the gateway; public update 
   assert.equal(calls, 0);
 });
 
+test('signed ZIP paths for every architecture fall back from R2 to Blob', async () => {
+  const { createDownloadWorker } = await workerModule;
+  const targets = ['Windows-x64', 'Windows-ia32', 'Windows-arm64', 'Linux-x64',
+    'Linux-arm64', 'Linux-armv7l', 'macOS-x64', 'macOS-arm64'];
+  const bytes = new Uint8Array([80, 75, 3, 4]);
+  for (const target of targets) {
+    const archive = `The-Melody-of-Oblivion-Remake-${target}.zip`;
+    const pathname = `/releases/${tag}/${archive}`;
+    const calls = [];
+    const worker = createDownloadWorker({ cache: null, fetchImpl: async url => {
+      calls.push(url);
+      return calls.length === 1 ? new Response(null, { status: 404 }) : assetResponse(bytes);
+    } });
+    const result = await worker.fetch(new Request(signedUrl(`${websiteCdnConfig.baseUrl}${pathname}`)), env);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('content-disposition'), `attachment; filename="${archive}"`);
+    assert.equal(result.headers.get('x-melody-source'), 'Blob');
+    assert.deepEqual(new Uint8Array(await result.arrayBuffer()), bytes);
+    assert.deepEqual(calls, [`${new URL(r2Url).origin}${pathname}`, `${new URL(blobUrl).origin}${pathname}`]);
+  }
+});
+
 test('HEAD forwards no body, Range, cookies, or browser credentials and preserves full length', async () => {
   const { createDownloadWorker } = await workerModule;
   const worker = createDownloadWorker({ cache: null, fetchImpl: async (url, options) => {

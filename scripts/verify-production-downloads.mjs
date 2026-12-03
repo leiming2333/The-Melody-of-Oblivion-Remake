@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { setDefaultResultOrder } from 'node:dns';
 import { resolve4, resolve6 } from 'node:dns/promises';
+import releaseTargets from './release-targets.cjs';
 
 // Some Windows resolvers return a stale negative getaddrinfo result while the
 // authoritative A records are already available. Query the records directly.
@@ -37,7 +38,9 @@ if (!addresses.length) fail(`DNS did not resolve ${hostname}`);
 
 const release = await json('/api/latest-release');
 const tag = release?.tag_name;
-const asset = release?.assets?.find(item => item?.name === 'The-Melody-of-Oblivion-Remake-Windows-x64.exe');
+const target = releaseTargets.targets.find(item => item.id === 'windows-x64');
+const asset = [target.archiveFilename, target.filename]
+  .map(name => release?.assets?.find(item => item?.name === name)).find(Boolean);
 if (!/^v\d+\.\d+\.\d+$/.test(tag ?? '') || !asset?.size || !/^sha256:[a-f\d]{64}$/i.test(asset.digest ?? '')) {
   fail('Latest release is missing a trusted Windows x64 asset');
 }
@@ -66,7 +69,7 @@ if (unsigned.status !== 403) {
 
 const secret = process.env.DOWNLOAD_AUTH_SECRET;
 if (!secret) {
-  console.log('PRODUCTION_DOWNLOAD_OK (unsigned gate verified; set DOWNLOAD_AUTH_SECRET for the signed check)');
+  console.log(`PRODUCTION_DOWNLOAD_OK ${tag} ${asset.name} (unsigned gate verified)`);
   process.exit(0);
 }
 
@@ -86,4 +89,4 @@ if (signed.status !== 206 || signed.headers.get('content-range') !== expectedRan
   || signed.headers.get('content-length') !== '1024' || bytes.length !== 1024) {
   fail(`Signed range failed: HTTP ${signed.status}, Content-Range ${signed.headers.get('content-range')}`);
 }
-console.log(`PRODUCTION_DOWNLOAD_OK ${tag} ${signed.headers.get('x-melody-source') ?? ''}`.trim());
+console.log(`PRODUCTION_DOWNLOAD_OK ${tag} ${asset.name} ${signed.headers.get('x-melody-source') ?? ''}`.trim());

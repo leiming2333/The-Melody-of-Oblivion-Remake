@@ -134,25 +134,36 @@ test('main creates a window with all IPC registered before loading business serv
   execFileSync(process.execPath, ['-e', `
     const assert = require('node:assert/strict');
     const { EventEmitter } = require('node:events');
+    const path = require('node:path');
     const Module = require('node:module');
     const load = Module._load;
     const handlers = new Map();
     const app = new EventEmitter();
+    const isWindows = process.platform === 'win32';
+    const appId = require('./package.json').build.appId;
+    const portableExe = path.join(process.argv[1], 'Launcher with spaces.exe');
+    process.env.PORTABLE_EXECUTABLE_FILE = portableExe;
+    let processAppId;
     Object.assign(app, { whenReady: () => Promise.resolve(), getPath: () => process.argv[1],
-      getAppPath: () => process.cwd(), setAppUserModelId() {}, requestSingleInstanceLock: () => true, isPackaged: false });
+      getAppPath: () => process.cwd(), setAppUserModelId: (id) => { processAppId = id; },
+      requestSingleInstanceLock: () => true, isPackaged: isWindows });
     const expectedIcon = 'app-icon.' + (process.platform === 'win32' ? 'ico' : process.platform === 'darwin' ? 'icns' : 'png');
     const shouldReapplyIcon = process.platform !== 'darwin';
     let created = false;
     const iconUpdates = [];
+    const taskbarUpdates = [];
     class BrowserWindow extends EventEmitter {
       constructor(options) {
         super();
-          this.webContents = new EventEmitter();
-          this.webContents.getURL = () => '';
+        this.webContents = new EventEmitter();
+        this.webContents.getURL = () => '';
         created = true;
         assert.ok(options.icon.endsWith(expectedIcon));
+        assert.equal(processAppId, isWindows ? appId : undefined);
         this.setIcon = (icon) => iconUpdates.push(icon);
-        this.show = () => this.emit('show');
+        this.setAppDetails = (details) => taskbarUpdates.push(['details', details]);
+        this.setSkipTaskbar = (skip) => taskbarUpdates.push(['skip', skip]);
+        this.show = () => { taskbarUpdates.push(['show']); this.emit('show'); };
         for (const name of ['startup:prepare', 'accounts:get-state', 'settings:get-state', 'minecraft:detect-java', 'updater:get-state'])
           assert.ok(handlers.has(name), name);
         for (const name of ['accounts/account-store', 'accounts/yggdrasil-auth', 'settings/settings-store',
@@ -171,6 +182,11 @@ test('main creates a window with all IPC registered before loading business serv
       assert.equal(created, true);
       assert.equal(iconUpdates.length, shouldReapplyIcon ? 2 : 0);
       for (const icon of iconUpdates) assert.ok(icon.endsWith(expectedIcon));
+      assert.deepEqual(taskbarUpdates, isWindows ? [
+        ['details', { appId, appIconPath: portableExe, relaunchCommand: '"' + portableExe + '"',
+          relaunchDisplayName: '忘却的旋律启动器' }],
+        ['show'], ['skip', false]
+      ] : [['show']]);
       for (const name of ['accounts/account-store', 'settings/settings-store', 'updater/update-manager',
         'minecraft/java-runtime', 'minecraft/java-probe-cache', 'startup-preparation'])
         assert.equal(require.cache[require.resolve('./src/main/' + name)], undefined, name);
@@ -201,6 +217,7 @@ test('startup IPC waits for the visible preparation page, preserves failures, an
         Object.assign(this.webContents, { mainFrame: { url: expectedUrl }, getURL: () => expectedUrl,
           isDestroyed: () => false, send: (name, value) => messages.push({ name, value }) });
         this.setIcon = () => {}; this.show = () => this.emit('show');
+        this.setSkipTaskbar = () => {};
       }
       loadURL(url) { assert.equal(url, expectedUrl); }
       static fromWebContents(sender) { return sender === window.webContents ? window : null; }

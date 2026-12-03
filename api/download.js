@@ -1,4 +1,4 @@
-const ASSET_NAME = /^The-Melody-of-Oblivion-Remake-(?:v(\d+\.\d+\.\d+)-)?(?:Windows-(?:Setup-)?(?:x64|ia32|arm64)\.exe|Windows-(?:x64|ia32|arm64)\.zip|Linux-(?:x64|arm64|armv7l)\.AppImage|macOS-(?:x64|arm64)\.zip)$/;
+const ASSET_NAME = /^The-Melody-of-Oblivion-Remake-(?:v(\d+\.\d+\.\d+)-)?(?:Windows-(?:Setup-)?(?:x64|ia32|arm64)\.exe|Windows-(?:x64|ia32|arm64)\.zip|Linux-(?:x64|arm64|armv7l)\.(?:AppImage|zip)|macOS-(?:x64|arm64)\.zip)$/;
 
 async function findBlob(pathname) {
   if (!process.env.BLOB_READ_WRITE_TOKEN) return null;

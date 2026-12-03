@@ -21,11 +21,22 @@ const targets = [
   emulated: Boolean(emulatedBy),
   artifact: `dist-${id}`,
   filename: `${prefix}-${{ win32: 'Windows', linux: 'Linux', darwin: 'macOS' }[platform]}-${arch}.${extension}`,
+  archiveFilename: `${prefix}-${{ win32: 'Windows', linux: 'Linux', darwin: 'macOS' }[platform]}-${arch}.zip`,
   output: `release/build/${id}`
 }));
 
-function matrix(smoke = false) {
-  return { include: targets.filter(target => !smoke || target.smokeRunner).map(target => ({
+function selectReleaseTargets(input = '') {
+  const selection = input.trim();
+  if (!selection || selection === 'all') return targets;
+  const requested = new Set(selection.split(/[,\s]+/).filter(Boolean));
+  if (!requested.size || [...requested].some(id => !targets.some(target => target.id === id))) {
+    throw new Error(`Select one or more valid release targets: ${targets.map(target => target.id).join(', ')}`);
+  }
+  return targets.filter(target => requested.has(target.id));
+}
+
+function matrix(smoke = false, selectedTargets = targets) {
+  return { include: selectedTargets.filter(target => !smoke || target.smokeRunner).map(target => ({
     ...target, runner: smoke ? target.smokeRunner : target.runner
   })) };
 }
@@ -35,4 +46,4 @@ if (require.main === module) {
   console.log(JSON.stringify(matrix(smoke)));
 }
 
-module.exports = { targets, matrix };
+module.exports = { targets, matrix, selectReleaseTargets };

@@ -3,16 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { targets, matrix } = require('../scripts/release-targets.cjs');
+const { targets, matrix, selectReleaseTargets } = require('../scripts/release-targets.cjs');
 const windowsTargets = targets.filter(target => target.platform === 'win32');
 const { versions, assertToolchain } = require('../scripts/toolchain.cjs');
 const { selectTarget } = require('../scripts/build.cjs');
+const { createDownloadArchive } = require('../scripts/download-archive.cjs');
 const { hashFile, prepareRelease, collectPackages, verifyManifest } = require('../scripts/release-assets.cjs');
 const { publishRelease } = require('../scripts/publish-release.cjs');
 const version = require('../package.json').version;
 const commit = 'a'.repeat(40);
 
-async function fixture(t) {
+async function fixture(t, selectedTargets = targets) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-release-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const input = path.join(root, 'input');
@@ -20,14 +21,21 @@ async function fixture(t) {
   const output = path.join(root, 'output');
   await fs.mkdir(smoke, { recursive: true });
   const lockSha256 = await hashFile(path.join(__dirname, '../package-lock.json'));
-  for (const target of targets) {
+  for (const target of selectedTargets) {
     const directory = path.join(input, target.id);
     await fs.mkdir(directory, { recursive: true });
     const file = path.join(directory, target.filename);
     const contents = Buffer.from(`package-${target.id}`);
     await fs.writeFile(file, contents);
+    let archive;
+    if (target.archiveFilename !== target.filename) {
+      const archiveFile = path.join(directory, target.archiveFilename);
+      await createDownloadArchive(file, archiveFile, { executable: target.platform === 'linux' });
+      archive = { name: target.archiveFilename, size: (await fs.stat(archiveFile)).size, sha256: await hashFile(archiveFile) };
+    }
     await fs.writeFile(path.join(directory, 'build-metadata.json'), JSON.stringify({
-      target: target.id, version, commit, sourceDirty: false, lockSha256, toolchain: versions, filename: target.filename, size: contents.length, sha256: await hashFile(file)
+      target: target.id, version, commit, sourceDirty: false, lockSha256, toolchain: versions,
+      filename: target.filename, size: contents.length, sha256: await hashFile(file), archive
     }));
     const evidence = target.emulated
       ? { native: false, verification: 'emulated', emulatedBy: target.emulatedBy }
@@ -44,7 +52,8 @@ async function fixture(t) {
       previousReport: { ok: true, packaged: true, version: '0.0.0', arch: target.arch, platform: target.platform, ...evidence }
     }));
   }
-  const prepare = () => prepareRelease(input, output, { tag: `v${version}`, version, commit, smokeDirectory: smoke });
+  const prepare = () => prepareRelease(input, output, { tag: `v${version}`, version, commit, smokeDirectory: smoke,
+    requestedTargets: selectedTargets.map(target => target.id).join(',') });
   return { root, input, output, smoke, prepare };
 }
 
@@ -75,19 +84,30 @@ test('a report for a target without a runtime gate is recorded as unverified', a
   const armv7 = manifest.assets.find(asset => asset.target === 'linux-armv7l');
   assert.equal(armv7.smoke.status, 'not-verified');
   assert.equal(armv7.upgrade.status, 'not-verified');
-  assert.equal(manifest.assets.filter(asset => asset.smoke.status === 'passed').length, 7);
+  assert.equal(manifest.assets.filter(asset => asset.smoke?.status === 'passed').length, 7);
 });
 
-test('manual builds assemble the same verified bundle that tagged releases publish', async () => {
+test('manual and tagged builds use the same bundle with publication restricted to tags', async () => {
   const yaml = require('js-yaml');
   const workflow = yaml.load(await fs.readFile(path.join(__dirname, '../.github/workflows/build.yml'), 'utf8'));
-  assert.deepEqual(workflow.jobs.assemble.needs, ['build', 'smoke']);
-  assert.equal(workflow.jobs.assemble.if, undefined);
+  assert.match(workflow.env.RELEASE_TARGETS, /github\.ref_type == 'branch' && inputs\.targets/);
+  assert.deepEqual(workflow.jobs.assemble.needs, ['targets', 'build', 'smoke']);
+  assert.match(workflow.jobs.assemble.if, /has_smoke == 'false' && needs\.smoke\.result == 'skipped'/);
+  assert.match(workflow.jobs.release.if, /github\.ref_type == 'tag'/);
   assert.equal(workflow.jobs.release.needs, 'assemble');
   const upload = workflow.jobs.assemble.steps.find(step => step.uses?.startsWith('actions/upload-artifact'));
   const download = workflow.jobs.release.steps.find(step => step.uses?.startsWith('actions/download-artifact'));
   assert.equal(upload.with.name, download.with.name);
   assert.equal(upload.with.name, 'verified-release-bundle');
+});
+
+test('the manual target list selects only valid requested build and smoke jobs', () => {
+  const selected = selectReleaseTargets('windows-x64, macos-arm64 linux-armv7l windows-x64');
+  assert.deepEqual(matrix(false, selected).include.map(item => item.id), ['windows-x64', 'linux-armv7l', 'macos-arm64']);
+  assert.deepEqual(matrix(true, selected).include.map(item => item.id), ['windows-x64', 'macos-arm64']);
+  assert.deepEqual(matrix(true, selectReleaseTargets('linux-armv7l')).include, []);
+  assert.deepEqual(selectReleaseTargets('all'), targets);
+  assert.throws(() => selectReleaseTargets('windows-x64,linux-ia32'), /Select one or more valid release targets/);
 });
 
 test('build preflight rejects toolchain drift and dependencies without integrity', () => {
@@ -98,17 +118,20 @@ test('build preflight rejects toolchain drift and dependencies without integrity
   assert.throws(() => assertToolchain({ node: versions.node, userAgent: `npm/${versions.npm}`, lock }), /integrity/);
 });
 
-test('release creates portable checksums and binds eight runtime reports to the exact eight packages', async t => {
+test('release checksums cover every ZIP and runtime evidence stays bound to the native packages', async t => {
   const f = await fixture(t);
   const manifest = await f.prepare();
-  assert.equal(manifest.assets.length, 8);
-  assert.equal(manifest.assets.filter(asset => asset.smoke.status === 'passed').length, 7);
-  assert.equal((await verifyManifest(f.output, manifest)).length, 8);
+  assert.equal(manifest.schemaVersion, 2);
+  assert.equal(manifest.assets.length, 14);
+  assert.equal(manifest.assets.filter(asset => asset.smoke?.status === 'passed').length, 7);
+  assert.deepEqual(manifest.assets.filter(asset => asset.name.endsWith('.zip')).map(asset => asset.name).sort(),
+    targets.map(target => target.archiveFilename).sort());
+  assert.equal((await verifyManifest(f.output, manifest)).length, 14);
   const sums = await fs.readFile(path.join(f.output, 'SHA256SUMS'), 'utf8');
-  assert.equal(sums.trim().split('\n').length, 8);
+  assert.equal(sums.trim().split('\n').length, 14);
   assert.ok(!sums.includes(f.root));
   for (const asset of manifest.assets) assert.equal(await fs.readFile(path.join(f.output, `${asset.name}.sha256`), 'utf8'), `${asset.sha256}  ${asset.name}\n`);
-  await fs.appendFile(path.join(f.output, manifest.assets[0].name), 'tamper');
+  await fs.appendFile(path.join(f.output, targets[0].archiveFilename), 'tamper');
   await assert.rejects(verifyManifest(f.output, manifest), /mismatch/);
 });
 
@@ -122,7 +145,7 @@ test('wrong embedded version, package hash, missing target and tag mismatch fail
   await assert.rejects(f.prepare(), /Smoke report mismatch/);
   await assert.rejects(prepareRelease(f.input, f.output, { tag: 'v0.0.0', version, commit, smokeDirectory: f.smoke }), /tag/);
   await fs.rm(path.join(f.input, targets[0].id, targets[0].filename));
-  await assert.rejects(collectPackages(f.input), /Expected 8/);
+  await assert.rejects(collectPackages(f.input, { includeArchives: true }), /Expected 14/);
   await assert.rejects(fs.access(f.output));
 });
 
@@ -138,7 +161,36 @@ test('release requires real permission fallback evidence from both macOS archite
     await assert.rejects(f.prepare(), new RegExp(`Upgrade report mismatch: ${target.id}`));
     await fs.writeFile(reportPath, JSON.stringify({ ...report, manualPermissionFallbackPassed: true }));
   }
-  assert.equal((await f.prepare()).assets.filter(asset => asset.platform === 'darwin' && asset.upgrade.report.manualPermissionFallbackPassed).length, 2);
+  assert.equal((await f.prepare()).assets.filter(asset => asset.platform === 'darwin' && asset.upgrade?.report.manualPermissionFallbackPassed).length, 2);
+});
+
+test('assemble rejects an archive of different launcher bytes even when its build metadata matches', async t => {
+  const target = targets.find(item => item.id === 'windows-x64');
+  const f = await fixture(t, [target]);
+  const directory = path.join(f.input, target.id);
+  const archiveFile = path.join(directory, target.archiveFilename);
+  const otherDirectory = path.join(f.root, 'other');
+  await fs.mkdir(otherDirectory);
+  const otherFile = path.join(otherDirectory, target.filename);
+  await fs.writeFile(otherFile, 'a different executable');
+  await fs.unlink(archiveFile);
+  await createDownloadArchive(otherFile, archiveFile, { executable: false });
+  const metadataPath = path.join(directory, 'build-metadata.json');
+  const metadata = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
+  metadata.archive.size = (await fs.stat(archiveFile)).size;
+  metadata.archive.sha256 = await hashFile(archiveFile);
+  await fs.writeFile(metadataPath, JSON.stringify(metadata));
+  await assert.rejects(f.prepare(), /ZIP|archive/i);
+});
+
+test('an ARMv7-only manual assembly includes its AppImage and ZIP without runtime evidence', async t => {
+  const target = targets.find(item => item.id === 'linux-armv7l');
+  const f = await fixture(t, [target]);
+  const manifest = await prepareRelease(f.input, f.output, { tag: `v${version}`, version, commit, requestedTargets: target.id });
+  assert.deepEqual(manifest.assets.map(asset => asset.name), [target.filename, target.archiveFilename]);
+  assert.equal(manifest.assets[0].smoke.status, 'not-verified');
+  assert.equal(manifest.assets[1].archiveOf, target.filename);
+  await assert.rejects(verifyManifest(f.output, manifest), /Expected 14/);
 });
 
 test('published release retries are read-only and reject changed bytes before any mutation', async t => {
@@ -170,10 +222,12 @@ test('publication rejects a moved or unrelated tag before creating or changing a
   assert.match(commands[0][1], /\/commits\//);
 });
 
-test('Blob syncs all eight platforms and changes latest only after the final package digest is verified', async t => {
+test('Blob synchronizes every verified release package before changing latest', async t => {
   const { syncRelease } = await import('../scripts/sync-release-to-blob.mjs');
   const f = await fixture(t);
   const manifest = await f.prepare();
+  const names = manifest.assets.map(asset => asset.name);
+  const finalPackage = names.at(-1);
   const metadataPath = path.join(f.output, 'release.json');
   await fs.writeFile(metadataPath, JSON.stringify({ tagName: `v${version}`, name: 'test' }));
   const blobs = new Map();
@@ -195,29 +249,29 @@ test('Blob syncs all eight platforms and changes latest only after the final pac
     fetchUrl: async url => {
       const key = url.slice('https://blob.invalid/'.length);
       const contents = blobs.get(key);
-      return new Response(fail && key.endsWith(targets.at(-1).filename) ? 'corrupt' : contents, { status: contents ? 200 : 404 });
+      return new Response(fail && key.endsWith(finalPackage) ? 'corrupt' : contents, { status: contents ? 200 : 404 });
     }
   };
   await assert.rejects(syncRelease(f.output, `v${version}`, metadataPath, options), /digest mismatch/);
   assert.equal(blobs.has('releases/latest.json'), false);
   assert.equal(blobs.has(`releases/v${version}/manifest.json`), false);
-  assert.equal(puts.length, targets.length, 'all package readbacks, including macOS, must pass before publishing metadata');
+  assert.equal(puts.length, names.length, 'all package readbacks must pass before publishing metadata');
   assert.deepEqual(deleted, []);
   fail = false;
   assert.equal((await syncRelease(f.output, `v${version}`, metadataPath, options)).latestUpdated, true);
   const latest = JSON.parse(blobs.get('releases/latest.json'));
-  assert.deepEqual(latest.assets.map(asset => asset.name).sort(), targets.map(target => target.filename).sort());
-  assert.deepEqual(latest.assets.map(asset => asset.platform).sort(), ['Linux-arm64', 'Linux-armv7l', 'Linux-x64',
+  assert.deepEqual(latest.assets.map(asset => asset.name).sort(), names.toSorted());
+  assert.deepEqual(latest.assets.filter(asset => asset.name.endsWith('.zip')).map(asset => asset.platform).sort(), ['Linux-arm64', 'Linux-armv7l', 'Linux-x64',
     'Windows-arm64', 'Windows-ia32', 'Windows-x64', 'macOS-arm64', 'macOS-x64']);
   assert.deepEqual(JSON.parse(blobs.get(`releases/v${version}/manifest.json`)), manifest);
   assert.deepEqual([...blobs.keys()].filter(key => key.startsWith(`releases/v${version}/`) && /\.(?:exe|zip|AppImage)$/.test(key)).sort(),
-    targets.map(target => `releases/v${version}/${target.filename}`).sort());
+    names.map(name => `releases/v${version}/${name}`).sort());
   assert.deepEqual(blobs.get('releases/v0.0.1/The-Melody-of-Oblivion-Remake-Windows-x64.exe'), Buffer.from('old tag'));
   blobs.set('releases/latest.json', Buffer.from(JSON.stringify({ tag_name: 'v999.0.0' })));
   assert.equal((await syncRelease(f.output, `v${version}`, metadataPath, options)).latestUpdated, false);
   assert.equal(puts.filter(put => put.pathname.endsWith('/manifest.json')).length, 1,
     'an unchanged published tag manifest must never be rewritten');
-  assert.equal(puts.filter(put => /\.(?:exe|zip|AppImage)$/.test(put.pathname)).length, targets.length,
+  assert.equal(puts.filter(put => /\.(?:exe|zip|AppImage)$/.test(put.pathname)).length, names.length,
     'verified existing objects must be reused without overwriting');
   assert.equal(JSON.parse(blobs.get('releases/latest.json')).tag_name, 'v999.0.0');
   const immutableKey = `releases/v${version}/manifest.json`;
@@ -228,10 +282,10 @@ test('Blob syncs all eight platforms and changes latest only after the final pac
   assert.equal(JSON.parse(blobs.get('releases/latest.json')).tag_name, 'v999.0.0');
 });
 
-test('Blob requires all platforms and rejects missing, duplicate or modified packages before uploading', async t => {
+test('Blob rejects missing, duplicate or modified release packages before uploading', async t => {
   const { syncRelease } = await import('../scripts/sync-release-to-blob.mjs');
   const f = await fixture(t);
-  await f.prepare();
+  const { assets } = await f.prepare();
   const metadataPath = path.join(f.output, 'release.json');
   await fs.writeFile(metadataPath, JSON.stringify({ tagName: `v${version}` }));
   const blobs = new Map();
@@ -246,11 +300,11 @@ test('Blob requires all platforms and rejects missing, duplicate or modified pac
     fetchUrl: async url => new Response(blobs.get(url.slice('https://blob.invalid/'.length)))
   };
   const sync = () => syncRelease(f.output, `v${version}`, metadataPath, options);
-  for (const target of targets) {
-    const file = path.join(f.output, target.filename);
+  for (const asset of assets) {
+    const file = path.join(f.output, asset.name);
     const contents = await fs.readFile(file);
     await fs.rm(file);
-    await assert.rejects(sync(), /Expected 8 packages/);
+    await assert.rejects(sync(), /Expected \d+ packages|Missing release package/);
     await fs.writeFile(file, Buffer.alloc(0));
     await assert.rejects(sync(), /Empty release package/);
     await fs.writeFile(file, Buffer.alloc(contents.length, 'x'));
@@ -261,19 +315,26 @@ test('Blob requires all platforms and rejects missing, duplicate or modified pac
   const duplicate = path.join(f.output, 'duplicate', targets[0].filename);
   await fs.mkdir(path.dirname(duplicate));
   await fs.copyFile(path.join(f.output, targets[0].filename), duplicate);
-  await assert.rejects(sync(), /Expected 8 packages/);
+  await assert.rejects(sync(), /Expected \d+ packages|Duplicate release package/);
   assert.equal(blobs.size, 0);
   await fs.rm(duplicate);
   const result = await sync();
   assert.equal(result.latestUpdated, true);
-  assert.deepEqual(result.assets.map(asset => asset.name).sort(), targets.map(target => target.filename).sort());
-  assert.equal(blobs.size, targets.length + 2);
+  assert.deepEqual(result.assets.map(asset => asset.name).sort(), assets.map(asset => asset.name).sort());
+  assert.equal(blobs.size, assets.length + 2);
 });
 
 test('the existing immutable Windows-only tag can add its five missing platform objects without rewriting published bytes', async t => {
   const { syncRelease } = await import('../scripts/sync-release-to-blob.mjs');
   const f = await fixture(t);
-  const manifest = await f.prepare();
+  const prepared = await f.prepare();
+  const manifest = { ...prepared, schemaVersion: 1, assets: prepared.assets.filter(asset => !asset.archiveOf) };
+  for (const archive of prepared.assets.filter(asset => asset.archiveOf)) {
+    await fs.rm(path.join(f.output, archive.name));
+    await fs.rm(path.join(f.output, `${archive.name}.sha256`));
+  }
+  await fs.writeFile(path.join(f.output, 'release-manifest.json'), JSON.stringify(manifest));
+  await fs.writeFile(path.join(f.output, 'SHA256SUMS'), manifest.assets.map(asset => `${asset.sha256}  ${asset.name}\n`).join(''));
   const metadataPath = path.join(f.output, 'release.json');
   await fs.writeFile(metadataPath, JSON.stringify({ tagName: `v${version}` }));
   const tagPath = `releases/v${version}`;
@@ -315,7 +376,8 @@ test('manual Blob sync downloads all release platform families before publishing
   const yaml = require('js-yaml');
   const workflow = yaml.load(await fs.readFile(path.join(__dirname, '../.github/workflows/sync-release-to-blob.yml'), 'utf8'));
   const step = workflow.jobs.sync.steps.find(step => step.run?.includes('gh release download'));
-  for (const pattern of ['*-Windows-*.exe', '*-Linux-*.AppImage', '*-macOS-*.zip', 'release-manifest.json', '*.sig', '*.sha256', 'SHA256SUMS']) {
+  for (const pattern of ['*-Windows-*.exe', '*-Linux-*.AppImage', '*-Windows-*.zip', '*-Linux-*.zip', '*-macOS-*.zip',
+    'release-manifest.json', '*.sig', '*.sha256', 'SHA256SUMS']) {
     assert.ok(step.run.includes(`--pattern '${pattern}'`));
   }
 });
@@ -324,7 +386,8 @@ test('manual R2 sync downloads all release platform families and passes R2 confi
   const yaml = require('js-yaml');
   const workflow = yaml.load(await fs.readFile(path.join(__dirname, '../.github/workflows/sync-release-to-r2.yml'), 'utf8'));
   const download = workflow.jobs.sync.steps.find(step => step.run?.includes('gh release download'));
-  for (const pattern of ['*-Windows-*.exe', '*-Linux-*.AppImage', '*-macOS-*.zip', 'release-manifest.json', '*.sig', '*.sha256', 'SHA256SUMS']) {
+  for (const pattern of ['*-Windows-*.exe', '*-Linux-*.AppImage', '*-Windows-*.zip', '*-Linux-*.zip', '*-macOS-*.zip',
+    'release-manifest.json', '*.sig', '*.sha256', 'SHA256SUMS']) {
     assert.ok(download.run.includes(`--pattern '${pattern}'`));
   }
   const sync = workflow.jobs.sync.steps.find(step => step.name?.includes('publish R2 latest'));

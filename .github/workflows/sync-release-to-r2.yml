@@ -26,7 +26,7 @@ jobs:
         with:
           omit-dev: 'true'
 
-      - name: Download all eight platform packages and release manifest
+      - name: Download launcher packages, ZIP archives, and release manifest
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -37,6 +37,7 @@ jobs:
           mkdir -p release-published
           gh release download "$RELEASE_TAG" --repo "$GH_REPO" --dir release-published \
             --pattern '*-Windows-*.exe' --pattern '*-Linux-*.AppImage' \
+            --pattern '*-Windows-*.zip' --pattern '*-Linux-*.zip' \
             --pattern '*-macOS-*.zip' --pattern 'release-manifest.json' \
             --pattern 'patch-manifest.json*' --pattern 'patch-*' --pattern '*.sig' \
             --pattern '*.sha256' --pattern 'SHA256SUMS'

@@ -1,13 +1,13 @@
 # 对象存储下载
 
-Cloudflare R2 保留公共安装包和发布清单，供启动器自动更新以及官网下载网关读取。官网主按钮完成 Turnstile 真人验证后，通过独立的签名 Worker 进行 1 MiB 分块、默认 4 路并发下载；完整文件大小和官方 SHA-256 校验通过后才交给浏览器保存。GitHub Release 是版本、大小与 SHA-256 的权威来源。GitHub 原始下载与网盘入口继续公开；桌面更新不需要真人验证。
+Cloudflare R2 保留公共启动器更新包、官网下载 ZIP 和发布清单。官网主按钮完成 Turnstile 真人验证后，通过独立的签名 Worker 进行 1 MiB 分块、默认 4 路并发下载；完整文件大小和官方 SHA-256 校验通过后才交给浏览器保存。GitHub Release 是版本、大小与 SHA-256 的权威来源。GitHub 原始下载与网盘入口继续公开；桌面更新不需要真人验证。
 
 ## 配置与发布
 
 - Vercel 项目和 GitHub Actions 仓库配置 R2 的公开地址及同步凭据。`R2_SECRET_ACCESS_KEY` 只保存为 GitHub Actions Secret，不提交到仓库。
-- 标签发布流程在八包构建与既定原生验收通过、GitHub Release 公开后同步对象存储。
-- 同步覆盖 Windows x64、ia32、ARM64，Linux x64、ARM64、ARMv7，以及 macOS x64、ARM64。
-- 对象按 `releases/<tag>/<官方文件名>` 保存。每个对象须从 R2 源站和公开地址回读，并匹配已发布清单中的大小与 SHA-256；全部完成后才更新 `releases/latest.json`。失败时保留之前的 latest。
+- 标签发布流程在构建、原生验收和 GitHub Release 发布完成后同步对象存储。未配置 R2 时，发布流程可使用 Vercel Blob。
+- 同步覆盖发布清单列出的平台。Windows 和 Linux 同步启动器的原始更新包与官网 ZIP，macOS 复用原有 ZIP。
+- 对象按 `releases/<tag>/<官方文件名>` 保存。新对象须经公开地址回读，匹配已发布清单中的大小与 SHA-256。复用已有 R2 对象时，也核对源站文件。更新包与 ZIP 全部通过后才更新 `releases/latest.json`。
 - R2 对 gzip 响应返回弱 ETag，而 `If-Match` 使用强比较；更新 latest 时显式请求 `Accept-Encoding: identity` 以取得强 ETag 并做条件写入。并发冲突会重试，连续失败不会覆盖旧 latest。
 - 增量补丁单独保存在 `patches/<tag>/patch-manifest.json` 和 `patches/<tag>/patch-*.patch`，同样回读校验后才进入 latest 更新步骤。补丁路径与完整包路径互不覆盖，启动器优先读取该镜像，失败回退 GitHub。
 - 已存在的同版本发布清单必须一致；已存在的安装包须验证一致后复用。补齐同版本其他平台不更改已公开 GitHub Release。
@@ -15,15 +15,15 @@ Cloudflare R2 保留公共安装包和发布清单，供启动器自动更新以
 
 ## 回填现有版本
 
-先将同步脚本和工作流推送到 main，在 GitHub Actions 运行 `Sync an existing release to Cloudflare R2`，分支选择 main，输入已经公开的版本，例如 `v1.9.2`。该流程读取现有 Release 和发布清单，下载并同步八个安装包。无需重新构建或覆盖该版本的 Release。
+先将同步脚本和工作流推送到 main，在 GitHub Actions 运行 `Sync an existing release to Cloudflare R2`，分支选择 main，输入已公开的版本。该流程下载并同步现有发布清单中的文件。旧版发布清单仅含当时发布的更新包，从首个含官网下载 ZIP 的稳定版本起，回填也会同步对应 ZIP。
 
-验收时确认官网 `/api/latest-release` 返回正确版本、八个 R2 下载地址均与 GitHub 的 size/digest 一致，并实际测试对象的 HEAD、Range 与完整下载校验。官网最多有数分钟元数据缓存；未确认对象就绪时不会标为对象存储下载。
+验收时确认官网 `/api/latest-release` 返回正确版本，各平台 ZIP 的 R2 下载地址均与 GitHub 的 size/digest 一致，并实际测试对象的 HEAD、Range 与完整下载校验。官网最多有数分钟元数据缓存；未确认对象就绪时不会标为对象存储下载。
 
 ## 官网真人验证入口
 
 用户点击下载后，页面加载验证组件；Vercel 向 Cloudflare Siteverify 校验 token、`action: download` 和官网 hostname。通过后签发绑定版本、安装包路径及有效期的 HMAC-SHA256 链接。同一次下载的测速、并行 Range 和重试复用一个许可，不对每块重新弹验证码。
 
-Worker 原生流式转发固定的 R2 安装包，失败时尝试固定 Blob（仅 Windows）与 GitHub。只缓存不超过 1 MiB 的完整小对象或对齐分段，不在 JavaScript 中逐块搬运大安装包。缓存读取也必须先验证许可；浏览器响应为 `private, no-store, no-transform`。网页显示速度、进度与取消；取消或关闭页面丢弃本次内存分段。
+Worker 流式转发 R2 上的官网下载包，失败时依次尝试 Blob 与 GitHub。只缓存不超过 1 MiB 的完整小对象或对齐分段，不在 JavaScript 中逐块搬运大安装包。缓存读取也必须先验证许可；浏览器响应为 `private, no-store, no-transform`。网页显示速度、进度与取消；取消或关闭页面丢弃本次内存分段。
 
 **不能将旧 Worker 直接绑定到 `downloads.melodyoblivion.xyz`。** 该域名及 `/releases/latest.json`、`/releases/<tag>/manifest.json` 与公共安装包继续用于 R2 同步、发布校验和启动器更新。恢复网关默认使用 `verified-downloads.melodyoblivion.xyz`；也支持官网 `/verified-downloads` 独立路径，但只能绑定窄路径，不能覆盖整个官网。
 

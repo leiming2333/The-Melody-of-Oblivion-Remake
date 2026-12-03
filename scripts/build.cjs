@@ -4,6 +4,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { targets } = require('./release-targets.cjs');
+const { createDownloadArchive } = require('./download-archive.cjs');
+const { hashFile } = require('./release-assets.cjs');
 const { versions, assertToolchain } = require('./toolchain.cjs');
 const { platformSigningArguments, sanitizeSigningEnvironment } = require('./platform-signing.cjs');
 const root = path.resolve(__dirname, '..');
@@ -67,7 +69,8 @@ async function build(args = process.argv.slice(2)) {
     ...signingArguments,
     ...(target.fixtureVersion ? [`--config.extraMetadata.version=${target.fixtureVersion}`] : [])], { env: signingEnvironment });
   if (target.id === 'linux-x64') await fs.rename(path.join(output, target.filename.replace('x64.AppImage', 'x86_64.AppImage')), path.join(output, target.filename));
-  const stat = await fs.stat(path.join(output, target.filename));
+  const packagePath = path.join(output, target.filename);
+  const stat = await fs.stat(packagePath);
   if (!stat.isFile() || stat.size === 0) throw new Error('Build did not produce the expected nonempty package');
   const { createHash } = require('node:crypto');
   const metadata = {
@@ -78,10 +81,15 @@ async function build(args = process.argv.slice(2)) {
     runner: { label: process.env.GITHUB_ACTIONS ? target.runner : 'local', os: process.platform, arch: process.arch,
       image: process.env.ImageOS || null, imageVersion: process.env.ImageVersion || null },
     filename: target.filename, size: stat.size,
-    sha256: await require('./release-assets.cjs').hashFile(path.join(output, target.filename))
+    sha256: await hashFile(packagePath)
   };
+  if (!target.fixtureVersion && target.archiveFilename !== target.filename) {
+    const archive = path.join(output, target.archiveFilename);
+    await createDownloadArchive(packagePath, archive, { executable: target.platform === 'linux' });
+    metadata.archive = { name: target.archiveFilename, size: (await fs.stat(archive)).size, sha256: await hashFile(archive) };
+  }
   await fs.writeFile(path.join(output, 'build-metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`);
-  console.log(`Built ${target.id}: ${path.join(output, target.filename)}`);
+  console.log(`Built ${target.id}: ${packagePath}`);
 }
 
 if (require.main === module) build().catch(error => { console.error(error); process.exitCode = 1; });

@@ -21,14 +21,20 @@ const SEGMENT_BYTES = 1024 * 1024;
 const CACHE_SECONDS = 31536000;
 const AUTH_TTL_SECONDS = 3600;
 const ASSETS = new Set([
+  'The-Melody-of-Oblivion-Remake-Windows-x64.zip',
+  'The-Melody-of-Oblivion-Remake-Windows-ia32.zip',
+  'The-Melody-of-Oblivion-Remake-Windows-arm64.zip',
+  'The-Melody-of-Oblivion-Remake-Linux-x64.zip',
+  'The-Melody-of-Oblivion-Remake-Linux-arm64.zip',
+  'The-Melody-of-Oblivion-Remake-Linux-armv7l.zip',
+  'The-Melody-of-Oblivion-Remake-macOS-x64.zip',
+  'The-Melody-of-Oblivion-Remake-macOS-arm64.zip',
   'The-Melody-of-Oblivion-Remake-Windows-x64.exe',
   'The-Melody-of-Oblivion-Remake-Windows-ia32.exe',
   'The-Melody-of-Oblivion-Remake-Windows-arm64.exe',
   'The-Melody-of-Oblivion-Remake-Linux-x64.AppImage',
   'The-Melody-of-Oblivion-Remake-Linux-arm64.AppImage',
-  'The-Melody-of-Oblivion-Remake-Linux-armv7l.AppImage',
-  'The-Melody-of-Oblivion-Remake-macOS-x64.zip',
-  'The-Melody-of-Oblivion-Remake-macOS-arm64.zip'
+  'The-Melody-of-Oblivion-Remake-Linux-armv7l.AppImage'
 ]);
 const COPIED_HEADERS = ['content-type', 'content-length', 'content-range', 'etag', 'last-modified'];
 const CORS_HEADERS = {
@@ -53,9 +59,7 @@ function route(url) {
   if (!match || match[1].length > 32 || !ASSETS.has(match[2])) return null;
   const [, tag, filename] = match;
   const path = `${tag}/${filename}`;
-  const origins = [`${R2_ORIGIN}/releases/${path}`];
-  if (filename.includes('-Windows-')) origins.push(`${BLOB_ORIGIN}/releases/${path}`);
-  origins.push(`${GITHUB_RELEASES}/${path}`);
+  const origins = [`${R2_ORIGIN}/releases/${path}`, `${BLOB_ORIGIN}/releases/${path}`, `${GITHUB_RELEASES}/${path}`];
   return { tag, filename, path, origins };
 }
 

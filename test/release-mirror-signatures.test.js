@@ -8,6 +8,7 @@ const { targets } = require('../scripts/release-targets.cjs');
 const { signDirectory } = require('../scripts/sign-release.cjs');
 const { keyFingerprint } = require('../src/main/updater/release-signature');
 const { UpdateManager } = require('../src/main/updater/update-manager');
+const { zip } = require('./helpers/zip-fixture');
 
 const tag = 'v2.1.2';
 const publicBase = 'https://downloads.melodyoblivion.xyz';
@@ -18,7 +19,7 @@ const env = { R2_ACCOUNT_ID: accountId, R2_BUCKET_NAME: 'release-fixtures',
   R2_PUBLIC_BASE_URL: publicBase };
 const digest = value => createHash('sha256').update(value).digest('hex');
 
-async function fixture(t) {
+async function fixture(t, { archives = false } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-signed-mirror-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const assets = [];
@@ -28,7 +29,19 @@ async function fixture(t) {
     await fs.writeFile(path.join(directory, `${target.filename}.sha256`), `${digest(bytes)}  ${target.filename}\n`);
     assets.push({ name: target.filename, target: target.id, size: bytes.length, sha256: digest(bytes) });
   }
-  const manifest = { schemaVersion: 1, tag, version: tag.slice(1), assets };
+  if (archives) {
+    for (const target of targets.filter(item => item.archiveFilename !== item.filename)) {
+      const archiveOf = target.filename;
+      const content = await fs.readFile(path.join(directory, archiveOf));
+      const bytes = zip([[archiveOf, content]]);
+      const name = target.archiveFilename;
+      const sha256 = digest(bytes);
+      await fs.writeFile(path.join(directory, name), bytes);
+      await fs.writeFile(path.join(directory, `${name}.sha256`), `${sha256}  ${name}\n`);
+      assets.push({ name, target: target.id, size: bytes.length, sha256, archiveOf });
+    }
+  }
+  const manifest = { schemaVersion: archives ? 2 : 1, tag, version: tag.slice(1), assets };
   await fs.writeFile(path.join(directory, 'release-manifest.json'), JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'SHA256SUMS'), assets.map(item => `${item.sha256}  ${item.name}\n`).join(''));
   const patchBytes = Buffer.from('signed fixture delta');
@@ -51,6 +64,7 @@ async function fixture(t) {
 
 function mockMirror(provider) {
   const objects = new Map();
+  const contentTypes = new Map();
   const writes = [];
   const requests = [];
   const origin = `https://${accountId}.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/`;
@@ -66,6 +80,7 @@ function mockMirror(provider) {
       if (options.headers['if-none-match'] === '*' && current) return new Response(null, { status: 412 });
       writes.push(name);
       objects.set(name, Buffer.from(options.body));
+      contentTypes.set(name, options.headers['content-type']);
       return new Response(null, { status: 200 });
     }
     return new Response(method === 'HEAD' ? null : current, {
@@ -83,11 +98,12 @@ function mockMirror(provider) {
       }
       writes.push(name);
       objects.set(name, Buffer.from(bytes));
+      contentTypes.set(name, options.contentType);
       return { url: `${base}/${name}` };
     },
     fetchUrl: fetchImpl
   };
-  return { objects, writes, requests, fetchImpl, options };
+  return { objects, contentTypes, writes, requests, fetchImpl, options };
 }
 
 async function sync(provider, f, mirror, overrides = {}) {
@@ -101,8 +117,8 @@ async function sync(provider, f, mirror, overrides = {}) {
 }
 
 for (const provider of ['r2', 'blob']) {
-  test(`${provider} exposes verified signatures and patches before latest, enabling offline GitHub verification`, async t => {
-    const f = await fixture(t);
+  test(`${provider} exposes verified ZIPs, signatures and patches before latest, enabling offline GitHub verification`, async t => {
+    const f = await fixture(t, { archives: true });
     const mirror = mockMirror(provider);
     const release = await sync(provider, f, mirror);
     assert.equal(release.latestUpdated, true);
@@ -114,10 +130,19 @@ for (const provider of ['r2', 'blob']) {
       assert.ok(asset?.browser_download_url);
       assert.equal(asset.digest, `sha256:${digest(mirror.objects.get(`releases/${tag}/${name}`))}`);
     }
-    assert.equal(release.assets.filter(item => /\.(exe|zip|AppImage)$/.test(item.name)).length, 8);
+    const packages = release.assets.filter(item => /\.(exe|zip|AppImage)$/.test(item.name));
+    assert.deepEqual(packages.map(asset => asset.name).sort(), f.assets.map(asset => asset.name).sort());
+    const archives = packages.filter(asset => asset.name.endsWith('.zip'));
+    assert.equal(archives.length, targets.length);
+    for (const archive of archives) {
+      const key = `releases/${tag}/${archive.name}`;
+      assert.deepEqual(mirror.objects.get(key), await fs.readFile(path.join(f.directory, archive.name)));
+      assert.equal(mirror.contentTypes.get(key), 'application/zip');
+      assert.equal(archive.digest, `sha256:${digest(mirror.objects.get(key))}`);
+    }
     const manager = new UpdateManager({ trustedKeys: f.trustedKeys, fetchImpl: mirror.fetchImpl });
     manager.release = release;
-    for (const name of [f.assets[0].name, 'patch-manifest.json', f.patch.name]) {
+    for (const name of [f.assets[0].name, archives[0].name, 'patch-manifest.json', f.patch.name]) {
       const asset = release.assets.find(item => item.name === name);
       assert.ok(asset, name);
       assert.equal(await manager.expectedSha256For(asset), digest(await fs.readFile(path.join(f.directory, name))));
@@ -170,5 +195,22 @@ for (const provider of ['r2', 'blob']) {
     await assert.rejects(sync(provider, f, mirror, provider === 'r2'
       ? { fetchImpl: fetchCorrupted } : { fetchUrl: fetchCorrupted }), /digest mismatch/);
     assert.equal(mirror.objects.has('releases/latest.json'), false);
+  });
+
+  test(`${provider} retains the previous latest if a new website ZIP fails public readback`, async t => {
+    const f = await fixture(t, { archives: true });
+    const mirror = mockMirror(provider);
+    const latest = Buffer.from(JSON.stringify({ tag_name: 'v2.1.1' }));
+    mirror.objects.set('releases/latest.json', latest);
+    const archive = f.assets.find(asset => asset.archiveOf);
+    const fetchCorrupted = async (url, options = {}) => {
+      if (url.endsWith(`/${archive.name}`) && !url.includes('.r2.cloudflarestorage.com/')) {
+        return new Response('corrupted public ZIP');
+      }
+      return mirror.fetchImpl(url, options);
+    };
+    await assert.rejects(sync(provider, f, mirror, provider === 'r2'
+      ? { fetchImpl: fetchCorrupted } : { fetchUrl: fetchCorrupted }), /digest mismatch/);
+    assert.deepEqual(mirror.objects.get('releases/latest.json'), latest);
   });
 }
