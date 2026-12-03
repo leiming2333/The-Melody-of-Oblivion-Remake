@@ -74,7 +74,7 @@ committed=1
 `;
 }
 
-function waitForHelper(spawnProcess, command, args, { signal, timeoutMs = 10000, failureCleanup } = {}) {
+function waitForHelper(spawnProcess, command, args, { signal, timeoutMs = 30000, failureCleanup } = {}) {
   return new Promise((resolve, reject) => {
     let child;
     let output = '';
