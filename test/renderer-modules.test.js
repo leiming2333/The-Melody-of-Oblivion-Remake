@@ -144,14 +144,23 @@ test('a pending rename failure preserves text typed after the save began', async
   assert.deepEqual(calls, ['Invalid', 'Newest']);
 });
 
+function modpackTask() {
+  let active = false;
+  return {
+    isActive: () => active,
+    start: () => { active = true; return 'pack-task'; },
+    finish: () => { active = false; }
+  };
+}
+
 test('lazy modpack UI installs through existing IPC and resets state after success or failure', async (t) => {
   const { installDroppedModpack } = await import('../src/renderer/modules/modpack-ui.mjs');
   const previousWindow = globalThis.window;
   globalThis.window = { confirm: () => true };
   t.after(() => { globalThis.window = previousWindow; });
   const calls = [];
-  const state = { versionDownloadActive: false, modpackInstallActive: false };
-  const context = { state, minecraft: {
+  const installTask = modpackTask();
+  const context = { installTask, minecraft: {
     inspectModpack: async () => ({ format: 'modrinth', name: 'Pack', fileCount: 1 }),
     installModpack: async (...args) => { calls.push(args); return { name: 'Pack', targetId: 'instance-pack' }; }
   }, loaderNames: {}, cancelDownloadButton: {}, downloadStatus: {}, gameStatus: {}, statusBadge: {},
@@ -163,23 +172,23 @@ test('lazy modpack UI installs through existing IPC and resets state after succe
   assert.equal(calls[0][1].installOptionalFiles, false);
   assert.equal(typeof calls[0][1].taskId, 'string');
   assert.deepEqual(calls[1], ['instance-pack', 'Pack']);
-  assert.equal(state.modpackInstallActive, false);
+  assert.equal(installTask.isActive(), false);
   assert.equal(context.cancelDownloadButton.hidden, true);
   context.minecraft.installModpack = async () => { throw new Error('network failed'); };
   await installDroppedModpack(context, 'pack.mrpack');
-  assert.equal(state.versionDownloadActive, false);
+  assert.equal(installTask.isActive(), false);
   assert.equal(context.statusBadge.textContent, 'ERROR');
 });
 
 test('modpack UI restores a persisted missing-file session on startup', async () => {
   const { createModpackUi } = await import('../src/renderer/modules/modpack-ui.mjs');
-  const state = { versionDownloadActive: false, modpackInstallActive: false };
+  const installTask = modpackTask();
   const recoveryPanel = { hidden: true };
   const recoveryTitle = { textContent: '' };
   const gameStatus = { textContent: '' };
   const statusBadge = { textContent: '' };
   const toasts = [];
-  const ui = createModpackUi({ state, minecraft: { getModpackRecovery: async () => ({
+  const ui = createModpackUi({ installTask, minecraft: { getModpackRecovery: async () => ({
     status: 'waiting-for-files', sessionId: 'persisted', name: 'Persisted Pack', sourceName: 'pack.zip',
     canResume: false, files: [{ projectId: 1, fileId: 2, reason: 'restricted', canImport: true }]
   }) }, cancelDownloadButton: {}, downloadStatus: {}, gameStatus, statusBadge,
@@ -201,8 +210,8 @@ test('modpack inspection excludes a second drop and cancellation never installs 
   globalThis.window = { confirm: () => false };
   t.after(() => { globalThis.window = previousWindow; });
   let inspected = 0, installed = 0, finish;
-  const state = {};
-  const context = { state, minecraft: {
+  const installTask = modpackTask();
+  const context = { installTask, minecraft: {
     inspectModpack: () => { inspected++; return new Promise(resolve => { finish = resolve; }); },
     installModpack: () => { installed++; }
   }, loaderNames: {}, cancelDownloadButton: {}, downloadStatus: {}, gameStatus: {}, statusBadge: {},
@@ -213,8 +222,7 @@ test('modpack inspection excludes a second drop and cancellation never installs 
   finish({ name: 'Pack', optionalFileCount: 1 });
   await pending;
   assert.equal(installed, 0);
-  assert.equal(state.modpackInstallActive, false);
-  assert.equal(state.versionDownloadActive, false);
+  assert.equal(installTask.isActive(), false);
 });
 
 async function updateUiFixture() {

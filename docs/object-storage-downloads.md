@@ -15,7 +15,7 @@ Cloudflare R2 保留公共启动器更新包、官网下载 ZIP 和发布清单�
 
 ## 回填现有版本
 
-先将同步脚本和工作流推送到 main，在 GitHub Actions 运行 `Sync an existing release to Cloudflare R2`，分支选择 main，输入已公开的版本。该流程下载并同步现有发布清单中的文件。旧版发布清单仅含当时发布的更新包，从首个含官网下载 ZIP 的稳定版本起，回填也会同步对应 ZIP。
+在 GitHub Actions 运行 `Sync an existing release to Cloudflare R2`，分支选择 main，输入已公开的版本。回填优先恢复同标签的 `verified-release-bundle`。Actions 默认保留该产物 30 天。历史版本可用 GitHub Release 中的完整附件回填。新版 GitHub Release 的签名清单仍记录官网下载 ZIP，ZIP 本身由对象存储提供。
 
 验收时确认官网 `/api/latest-release` 返回正确版本，各平台 ZIP 的 R2 下载地址均与 GitHub 的 size/digest 一致，并实际测试对象的 HEAD、Range 与完整下载校验。官网最多有数分钟元数据缓存；未确认对象就绪时不会标为对象存储下载。
 

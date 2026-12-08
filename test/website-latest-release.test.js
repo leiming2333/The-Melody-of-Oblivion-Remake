@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash, generateKeyPairSync } = require('node:crypto');
+const { signAsset } = require('../src/main/updater/release-signature');
 const latestRelease = require('../api/latest-release');
 const { createLatestReleaseHandler } = latestRelease;
 
@@ -266,4 +268,96 @@ test('R2 metadata is ignored when bytes, tag, asset identity, marker, or URL are
     assert.equal(result.body.assets[0].object_storage_download_url, undefined);
     assert.equal(result.body.assets[0].object_storage_verified, undefined);
   }
+});
+
+const archiveTag = 'v2.3.6';
+const archiveName = asset.name.replace(/\.exe$/, '.zip');
+const archiveDigest = `sha256:${'b'.repeat(64)}`;
+const mirrorBase = 'https://downloads.example.test';
+const mirrorPath = `/releases/${archiveTag}/${archiveName}`;
+const manifestUrl = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${archiveTag}/release-manifest.json`;
+const blobArchive = { name: archiveName, size: 200, digest: archiveDigest,
+  browser_download_url: `https://fixture.public.blob.vercel-storage.com${mirrorPath}` };
+const r2Archive = { name: archiveName, size: 200, digest: archiveDigest,
+  object_storage_download_url: `${mirrorBase}${mirrorPath}`, object_storage_verified: true };
+
+async function archiveRelease({ blob, storage, mirrorTag = archiveTag, useSignature = false, alterManifest,
+  alterGitHubAsset, alterSignature, githubHasArchive = false } = {}) {
+  const officialNative = { ...asset, browser_download_url: asset.browser_download_url.replace('v1.6.5/launcher.exe', `${archiveTag}/${asset.name}`) };
+  const manifest = { schemaVersion: 2, tag: archiveTag, version: archiveTag.slice(1), assets: [
+    { name: asset.name, size: asset.size, sha256: asset.digest.slice(7) },
+    { name: archiveName, size: 200, sha256: archiveDigest.slice(7), archiveOf: asset.name }
+  ] };
+  const manifestText = JSON.stringify(manifest);
+  const manifestAsset = { name: 'release-manifest.json', size: Buffer.byteLength(manifestText), browser_download_url: manifestUrl };
+  const github = { tag_name: archiveTag, assets: [officialNative, manifestAsset] };
+  if (githubHasArchive) github.assets.push({ ...blobArchive, browser_download_url: manifestUrl.replace('release-manifest.json', archiveName) });
+  const sha256 = createHash('sha256').update(manifestText).digest('hex');
+  let signatureText;
+  let trustedKeys;
+  if (useSignature) {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const signature = signAsset({ tag: archiveTag, name: manifestAsset.name, size: manifestAsset.size, sha256 },
+      privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    trustedKeys = [{ keyId: signature.keyId, publicKey: publicKey.export({ type: 'spki', format: 'pem' }) }];
+    signatureText = JSON.stringify(alterSignature ? alterSignature(signature) : signature);
+    github.assets.push({ name: 'release-manifest.json.sig', size: Buffer.byteLength(signatureText),
+      browser_download_url: `${manifestUrl}.sig` });
+  } else manifestAsset.digest = `sha256:${sha256}`;
+  if (alterGitHubAsset) Object.assign(manifestAsset, alterGitHubAsset);
+  const requests = [];
+  const result = response();
+  await createLatestReleaseHandler({
+    objectStorageBaseUrl: mirrorBase,
+    trustedKeys,
+    fetchImpl: async url => {
+      requests.push(url);
+      if (url === manifestUrl) return new Response(alterManifest ? alterManifest(manifestText) : manifestText);
+      if (url === `${manifestUrl}.sig`) return new Response(signatureText);
+      assert.equal(url, 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest');
+      return { ok: true, json: async () => github };
+    },
+    readBlobRelease: async () => blob && ({ tag_name: mirrorTag, assets: blob }),
+    readObjectStorageRelease: async () => storage && ({ tag_name: mirrorTag, assets: storage })
+  })({}, result);
+  assert.equal(result.code, 200);
+  assert.deepEqual(result.body.assets[0], officialNative);
+  return { archive: result.body.assets.find(entry => entry.name === archiveName), requests };
+}
+
+test('the latest release exposes verified mirror-only ZIPs with their official native fallback', async () => {
+  const { archive } = await archiveRelease({ blob: [blobArchive], storage: [r2Archive] });
+  assert.deepEqual(archive, { name: archiveName, size: 200, digest: archiveDigest, archive_of: asset.name,
+    browser_download_url: blobArchive.browser_download_url, object_storage_download_url: r2Archive.object_storage_download_url,
+    object_storage_verified: true });
+  const storageOnly = await archiveRelease({ storage: [r2Archive] });
+  assert.equal(storageOnly.archive.browser_download_url, r2Archive.object_storage_download_url);
+
+  const signed = await archiveRelease({ blob: [blobArchive], useSignature: true });
+  assert.deepEqual(signed.archive, { ...blobArchive, archive_of: asset.name });
+  assert.ok(signed.requests.includes(`${manifestUrl}.sig`));
+});
+
+test('the latest release skips mirror-only ZIPs unless manifest, bytes, tag and location agree', async () => {
+  const differentTag = 'v2.3.5';
+  const mismatchCases = [
+    { mirrorTag: differentTag },
+    { blob: [{ ...blobArchive, size: 201 }] },
+    { blob: [{ ...blobArchive, digest: asset.digest }] },
+    { blob: [{ ...blobArchive, browser_download_url: blobArchive.browser_download_url.replace(archiveTag, differentTag) }] },
+    { blob: [{ ...blobArchive, browser_download_url: `${blobArchive.browser_download_url}?token=fixture` }] },
+    { blob: [blobArchive, blobArchive] },
+    { blob: null, storage: [{ ...r2Archive, object_storage_verified: false }] },
+    { blob: null, storage: [{ ...r2Archive, object_storage_download_url: r2Archive.object_storage_download_url.replace(archiveTag, differentTag) }] },
+    { alterManifest: text => text.replace('2.3.6', '2.3.5') },
+    { alterGitHubAsset: { browser_download_url: 'https://untrusted.example/release-manifest.json' } },
+    { alterGitHubAsset: { digest: null } },
+    { useSignature: true, alterSignature: signature => ({ ...signature, sha256: 'c'.repeat(64) }) }
+  ];
+  for (const options of mismatchCases) {
+    assert.equal((await archiveRelease({ blob: [blobArchive], ...options })).archive, undefined);
+  }
+  const existing = await archiveRelease({ blob: [blobArchive], githubHasArchive: true });
+  assert.equal(existing.archive.archive_of, undefined);
+  assert.equal(existing.requests.includes(manifestUrl), false);
 });

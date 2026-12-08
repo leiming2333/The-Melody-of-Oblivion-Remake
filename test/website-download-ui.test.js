@@ -156,6 +156,17 @@ test('Windows and Linux prefer ZIP over native binaries and can download release
   }
 });
 
+test('mirror-only ZIPs use the native installer for the GitHub link', async () => {
+  const native = releaseAsset('Windows-x64', {}, '.exe');
+  const archive = releaseAsset('Windows-x64', { archive_of: native.name });
+  const h = await harness({ release: { tag_name: tag, assets: [native, archive] } });
+  h.select('Windows-x64');
+  assert.match(h.element('#download-button-label').textContent, /ZIP/);
+  assert.equal(h.element('#download-alternative').href, githubUrl(native));
+  assert.equal(h.element('#download-alternative').download, native.name);
+  assert.match(h.element('#download-alternative').textContent, /exe/);
+});
+
 test('missing or disabled download configuration keeps the verified download button unavailable', async () => {
   const h = await harness({ config: { enabled: false, siteKey: null, action: 'download' } });
   const button = h.element('#download-button');

@@ -9,7 +9,7 @@ function createModule({ options, reportChild }) {
   const probeJava = async (...args) => (await inspect(...args))?.majorVersion;
   let cache;
   const manager = new ManagedJavaRuntime({ ...options, probeJava, probeJavaDetails: inspect,
-    extractArchive: (...args) => require('../minecraft/launch-core').extractArchive(...args) });
+    extractArchive: require('../minecraft/archive-extraction').extractArchive });
   return {
     async detectSystem(config, request) {
       cache ??= new JavaProbeCache(config.javaCachePath, { probe: probeJava });

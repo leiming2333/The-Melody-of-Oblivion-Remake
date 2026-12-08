@@ -43,6 +43,7 @@ export async function syncRelease(assetDirectory, tag, metadataPath, {
   const mirrorItems = [...packages, ...additional];
   const metadata = JSON.parse(await readFile(metadataPath, 'utf8'));
   if (metadata.tagName !== tag) throw new Error('GitHub release metadata does not match the requested tag');
+  const githubAssetNames = metadata.assets && new Set(metadata.assets.map(asset => asset.name));
   async function existingBlob(pathname) {
     const entries = await listBlobs({ prefix: pathname, limit: 2, token });
     return entries.blobs.find(blob => blob.pathname === pathname) ?? null;
@@ -97,7 +98,9 @@ export async function syncRelease(assetDirectory, tag, metadataPath, {
     assets.push({ name: item.name, size: item.size,
       ...(item.target ? { platform: `${{ win32: 'Windows', linux: 'Linux', darwin: 'macOS' }[item.target.platform]}-${item.target.arch}` } : {}),
       digest: `sha256:${item.sha256}`, browser_download_url: blob.url,
-      github_download_url: `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(item.name)}` });
+      ...(!githubAssetNames || githubAssetNames.has(item.name)
+        ? { github_download_url: `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(item.name)}` }
+        : {}) });
   }
   if (!previous) await putBlob(`releases/${tag}/manifest.json`, JSON.stringify(manifest), {
     access: 'public', addRandomSuffix: false, allowOverwrite: false,

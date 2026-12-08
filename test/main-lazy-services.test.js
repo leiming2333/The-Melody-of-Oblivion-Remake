@@ -99,6 +99,7 @@ test('an expired Microsoft refresh signs out the active account before launch', 
   });
   const sender = { isDestroyed: () => false, send() {} };
   const result = await handlers.get('minecraft:launch-version')({ sender }, '1.21.1');
+  assert.equal(result.__launcherTaskError.code, 'MICROSOFT_AUTH_EXPIRED');
   assert.match(result.__launcherTaskError.message, /已自动退出/);
   assert.deepEqual(calls, [['signOut', account.id]]);
 });

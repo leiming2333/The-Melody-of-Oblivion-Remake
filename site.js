@@ -139,23 +139,22 @@ function selectedDownloadAsset() {
 
 function downloadTarget(asset) {
   if (!asset) return null;
-  const githubUrl = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${encodeURIComponent(latestRelease.tag_name)}/${encodeURIComponent(asset.name)}`;
   const verifiedMetadata = Number.isSafeInteger(asset.size) && asset.size > 0
     && /^sha256:[a-f\d]{64}$/i.test(asset.digest ?? "");
   if (verifiedMetadata) {
     const objectStorageUrl = `https://downloads.melodyoblivion.xyz/releases/${encodeURIComponent(latestRelease.tag_name)}/${encodeURIComponent(asset.name)}`;
     if (asset.object_storage_verified === true && asset.object_storage_download_url === objectStorageUrl) {
-      return { url: objectStorageUrl, githubUrl, objectStorage: true, verifiedMetadata };
+      return { objectStorage: true, verifiedMetadata };
     }
     try {
       const url = new URL(asset.browser_download_url);
       if (url.protocol === "https:" && url.hostname.endsWith(".public.blob.vercel-storage.com")
         && !url.username && !url.password && !url.port && !url.search && !url.hash) {
-        return { url: url.href, githubUrl, objectStorage: true, verifiedMetadata };
+        return { objectStorage: true, verifiedMetadata };
       }
     } catch {}
   }
-  return { url: githubUrl, githubUrl, objectStorage: false, verifiedMetadata };
+  return { objectStorage: false, verifiedMetadata };
 }
 
 function updateDownloadLink() {
@@ -179,17 +178,21 @@ function updateDownloadLink() {
       ? (english ? "Download temporarily unavailable" : "下载暂不可用")
       : (english ? "Verify and download" : "验证并下载") + (fileType ? ` ${fileType}` : "");
   downloadTurnstile.hidden = !busy || downloadState?.phase !== "authorizing";
-  if (target) {
-    downloadAlternative.href = target.githubUrl;
-    downloadAlternative.download = asset.name;
-    downloadAlternative.textContent = english ? `Download ${fileType} from GitHub` : `从 GitHub 下载 ${fileType}`;
+  const githubAsset = asset?.archive_of
+    ? latestRelease.assets.find((item) => item.name === asset.archive_of)
+    : asset;
+  if (githubAsset) {
+    const githubType = githubAsset.name.endsWith(".zip") ? "ZIP" : githubAsset.name.split(".").pop();
+    downloadAlternative.href = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${encodeURIComponent(latestRelease.tag_name)}/${encodeURIComponent(githubAsset.name)}`;
+    downloadAlternative.download = githubAsset.name;
+    downloadAlternative.textContent = english ? `Download ${githubType} from GitHub` : `从 GitHub 下载 ${githubType}`;
   } else {
     downloadAlternative.removeAttribute("href");
     downloadAlternative.removeAttribute("download");
   }
   // Public alternatives remain available even while the verification gateway
   // is unconfigured or an R2 asset has not been synchronized.
-  downloadAlternative.hidden = !target;
+  downloadAlternative.hidden = !githubAsset;
   const size = Number.isSafeInteger(asset?.size) && asset.size > 0
     ? ` · ${(asset.size / 1048576).toFixed(1)} MB` : "";
   const legacyNote = fileType && fileType !== "ZIP"

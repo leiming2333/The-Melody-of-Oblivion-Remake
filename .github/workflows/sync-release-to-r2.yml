@@ -9,6 +9,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -31,18 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          mkdir -p release-published
-          gh release download "$RELEASE_TAG" --repo "$GH_REPO" --dir release-published \
-            --pattern '*-Windows-*.exe' --pattern '*-Linux-*.AppImage' \
-            --pattern '*-Windows-*.zip' --pattern '*-Linux-*.zip' \
-            --pattern '*-macOS-*.zip' --pattern 'release-manifest.json' \
-            --pattern 'patch-manifest.json*' --pattern 'patch-*' --pattern '*.sig' \
-            --pattern '*.sha256' --pattern 'SHA256SUMS'
-          gh release view "$RELEASE_TAG" --repo "$GH_REPO" \
-            --json tagName,name,url,body,publishedAt > release-published/release.json
+        run: node scripts/download-release-for-sync.cjs release-published
 
       - name: Verify all platform packages and publish R2 latest
         env:

@@ -38,10 +38,14 @@ async function modpackFixture(t) {
     officialUrl: 'https://www.curseforge.com/projects/1/files/2' };
   const waiting = { status: 'waiting-for-files', sessionId: 'recovery-session', name: 'Pack', files: [file] };
   let sequence = 0;
-  const context = { state, elements, gameStatus: element(), statusBadge: element(), cancelDownloadButton: element(),
+  const context = { installTask: {
+    isActive: () => Boolean(state.active),
+    start: () => { state.active = true; return `task-${++sequence}`; },
+    finish: () => { state.active = false; }
+  }, elements, gameStatus: element(), statusBadge: element(), cancelDownloadButton: element(),
     downloadStatus: element(), readableError: error => error.message,
     updateVersionAction() {}, updateDownloadProgress: value => progress.push(value),
-    newTaskId: () => `task-${++sequence}`, updateTaskEntry: value => calls.push(['entry', value]),
+    updateTaskEntry: value => calls.push(['entry', value]),
     showToast: (...args) => calls.push(['toast', ...args]), showProblem: (...args) => problems.push(args),
     openTask: () => calls.push(['open-task']), openExternal: async url => calls.push(['external', url]),
     confirmPack: async info => { calls.push(['confirm', info]); return { installOptionalFiles: true }; },
@@ -61,7 +65,7 @@ test('modpack recovery selects a required file by identity, preserves task IDs a
   const f = await modpackFixture(t);
   await f.ui.install('C:/packs/pack.zip');
   assert.equal(f.elements.recoveryPanel.hidden, false);
-  assert.equal(f.state.versionDownloadActive, false);
+  assert.equal(f.state.active, false);
   assert.equal(f.context.statusBadge.textContent, 'WAITING');
   assert.equal(f.elements.missingFiles.children.length, 1);
   assert.equal(f.calls.filter(call => call[0] === 'confirm').length, 1);
@@ -78,7 +82,7 @@ test('modpack recovery selects a required file by identity, preserves task IDs a
   await f.ui.resume();
   assert.equal(f.elements.recoveryPanel.hidden, true);
   assert.equal(f.context.statusBadge.textContent, 'SELECTED');
-  assert.equal(f.state.modpackInstallActive, false);
+  assert.equal(f.state.active, false);
   assert.equal(f.context.cancelDownloadButton.hidden, true);
   assert.deepEqual(f.calls.find(call => call[0] === 'selected'), ['selected', 'instance-pack', 'Pack']);
   assert.equal(f.problems.length, 0);
@@ -92,7 +96,7 @@ test('closing the native file chooser keeps the missing-file recovery available 
   assert.equal(f.elements.recoveryPanel.hidden, false);
   assert.equal(f.elements.missingFiles.children.length, 1);
   assert.equal(f.context.statusBadge.textContent, 'WAITING');
-  assert.equal(f.state.versionDownloadActive, false);
+  assert.equal(f.state.active, false);
   assert.equal(f.problems.length, 0);
   assert.equal(f.calls.some(call => call[0] === 'toast' && call[1] === '文件校验通过，可继续安装'), false);
 });
@@ -110,7 +114,7 @@ test('expired manual-selection and resume sessions clear stale recovery controls
   f.context.minecraft.resumeModpack = async () => { throw expired; };
   await f.ui.resume();
   assert.equal(f.elements.recoveryPanel.hidden, true);
-  assert.equal(f.state.versionDownloadActive, false);
+  assert.equal(f.state.active, false);
 });
 
 test('a completed modpack result remains successful when a cancellation request arrived at the commit boundary', async t => {
@@ -133,8 +137,8 @@ test('one confirmation supplies the optional-file choice and declining it starts
   await f.ui.install('pack.zip');
   assert.equal(confirmations, 1);
   assert.equal(f.calls.some(call => call[0] === 'install'), false);
-  assert.equal(f.state.versionDownloadActive, false);
-  assert.equal(f.state.modpackInstallActive, false);
+  assert.equal(f.state.active, false);
+  assert.equal(f.state.active, false);
   assert.equal(f.context.cancelDownloadButton.hidden, true);
 });
 

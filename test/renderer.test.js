@@ -1743,6 +1743,35 @@ test('a launch failure caused by a missing Java offers the one-click fix dialog'
   assert.match(toasts.at(-1), /需要 Java 21/);
 });
 
+test('an expired Microsoft launch opens account management and starts sign-in', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
+  const actions = [];
+  const context = {
+    launchRequestActive: false,
+    launchButton: { addEventListener() {}, classList: { add() {} } },
+    versionSelect: { value: '1.21.1' },
+    accountState: { current: { type: 'microsoft' } },
+    gameStatus: {}, statusBadge: {}, launchLabel: {}, launchHint: {},
+    minecraft: { async launchVersion() {
+      throw Object.assign(new Error('Renewal required'), { code: 'MICROSOFT_AUTH_EXPIRED' });
+    } },
+    openAccountManagement: () => actions.push('open account management'),
+    beginMicrosoftLogin: ({ reauthenticating }) => actions.push(reauthenticating),
+    updateVersionAction() {}, updateLaunchButtonState() {}
+  };
+  installUiBoundaries(context);
+  vm.createContext(context);
+  loadGameProcessKey(source, context);
+  vm.runInContext(source.slice(source.indexOf('async function reauthenticateExpiredMicrosoft('),
+    source.indexOf('async function cancelMicrosoftLogin(')), context);
+  vm.runInContext(source.slice(source.indexOf('async function launchSelectedVersion('),
+    source.indexOf("versionSelect.addEventListener('change'")), context);
+  await context.launchSelectedVersion();
+  assert.deepEqual(actions, ['open account management', true]);
+  assert.match(context.gameStatus.textContent, /重新登录/);
+  assert.equal(context.launchRequestActive, false);
+});
+
 function loadJavaDownloadState(source, context) {
   context.javaRequirementRequest ??= 0;
   context.versionSelect ??= { value: '1.21.1' };

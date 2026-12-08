@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { generateKeyPairSync } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -211,6 +212,61 @@ test('published release retries are read-only and reject changed bytes before an
   assert.ok(commands.every(args => args[0] === 'api' || args[1] === 'download'));
 });
 
+test('GitHub publication omits generated download ZIPs while retaining the complete mirror bundle', async t => {
+  const { signDirectory } = require('../scripts/sign-release.cjs');
+  const { keyFingerprint } = require('../src/main/updater/release-signature');
+  const f = await fixture(t);
+  const manifest = await f.prepare();
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' }
+  });
+  const trustedKeys = [{ publicKey, keyId: keyFingerprint(publicKey) }];
+  await signDirectory(f.output, { tag: manifest.tag, privateKey, keys: trustedKeys });
+  const archiveNames = manifest.assets.filter(asset => asset.archiveOf).map(asset => asset.name);
+  assert.equal(archiveNames.length, 6);
+  const omitted = archiveNames.flatMap(name => [name, `${name}.sha256`, `${name}.sig`, `${name}.sha256.sig`]);
+  const fullBundle = (await fs.readdir(f.output)).sort();
+
+  const commands = [];
+  const remote = path.join(f.root, 'remote');
+  await fs.mkdir(remote);
+  await fs.copyFile(path.join(f.output, omitted[0]), path.join(remote, omitted[0]));
+  let draft = true;
+  const gh = async args => {
+    commands.push(args);
+    if (args[0] === 'api') {
+      if (args[1].includes('/commits/')) return `${commit}\n`;
+      return JSON.stringify({ draft, assets: (await fs.readdir(remote)).map(name => ({ name })) });
+    }
+    if (args[1] === 'delete-asset') {
+      await fs.unlink(path.join(remote, args[3]));
+      return '';
+    }
+    if (args[1] === 'upload') {
+      for (const file of args.slice(6)) await fs.copyFile(file, path.join(remote, path.basename(file)));
+      return '';
+    }
+    if (args[1] === 'download') {
+      await fs.cp(remote, args[args.indexOf('--dir') + 1], { recursive: true });
+      return '';
+    }
+    if (args[1] === 'edit') { draft = false; return ''; }
+    throw new Error(`Unexpected command ${args.join(' ')}`);
+  };
+
+  const publish = () => publishRelease(f.output, manifest.tag, 'owner/repo', gh, { trustedKeys });
+  assert.deepEqual(await publish(), { reused: false });
+  assert.equal(draft, false);
+  assert.deepEqual((await fs.readdir(remote)).sort(), fullBundle.filter(name => !omitted.includes(name)));
+  assert.deepEqual((await fs.readdir(f.output)).sort(), fullBundle);
+  const publishCommands = commands.length;
+  assert.deepEqual(await publish(), { reused: true });
+  await fs.copyFile(path.join(f.output, omitted[0]), path.join(remote, omitted[0]));
+  await assert.rejects(publish(), /asset set is immutable/);
+  assert.ok(commands.slice(publishCommands).every(args => args[0] === 'api' || args[1] === 'download'));
+});
+
 test('publication rejects a moved or unrelated tag before creating or changing a release', async t => {
   const f = await fixture(t);
   await f.prepare();
@@ -372,27 +428,25 @@ test('the existing immutable Windows-only tag can add its five missing platform 
   assert.equal(writes.length, writesBeforeConflict);
 });
 
-test('manual Blob sync downloads all release platform families before publishing latest', async () => {
+test('manual Blob sync restores the verified bundle before publishing latest', async () => {
   const yaml = require('js-yaml');
   const workflow = yaml.load(await fs.readFile(path.join(__dirname, '../.github/workflows/sync-release-to-blob.yml'), 'utf8'));
-  const step = workflow.jobs.sync.steps.find(step => step.run?.includes('gh release download'));
-  for (const pattern of ['*-Windows-*.exe', '*-Linux-*.AppImage', '*-Windows-*.zip', '*-Linux-*.zip', '*-macOS-*.zip',
-    'release-manifest.json', '*.sig', '*.sha256', 'SHA256SUMS']) {
-    assert.ok(step.run.includes(`--pattern '${pattern}'`));
-  }
+  const steps = workflow.jobs.sync.steps;
+  const restore = steps.findIndex(step => step.run === 'node scripts/download-release-for-sync.cjs release-published');
+  const sync = steps.findIndex(step => step.run?.includes('scripts/sync-release-to-blob.mjs'));
+  assert.equal(workflow.permissions.actions, 'read');
+  assert.ok(restore >= 0 && restore < sync);
 });
 
-test('manual R2 sync downloads all release platform families and passes R2 configuration', async () => {
+test('manual R2 sync restores the verified bundle and passes R2 configuration', async () => {
   const yaml = require('js-yaml');
   const workflow = yaml.load(await fs.readFile(path.join(__dirname, '../.github/workflows/sync-release-to-r2.yml'), 'utf8'));
-  const download = workflow.jobs.sync.steps.find(step => step.run?.includes('gh release download'));
-  for (const pattern of ['*-Windows-*.exe', '*-Linux-*.AppImage', '*-Windows-*.zip', '*-Linux-*.zip', '*-macOS-*.zip',
-    'release-manifest.json', '*.sig', '*.sha256', 'SHA256SUMS']) {
-    assert.ok(download.run.includes(`--pattern '${pattern}'`));
-  }
-  const sync = workflow.jobs.sync.steps.find(step => step.name?.includes('publish R2 latest'));
+  const steps = workflow.jobs.sync.steps;
+  const restore = steps.findIndex(step => step.run === 'node scripts/download-release-for-sync.cjs release-published');
+  const sync = steps.findIndex(step => step.run?.includes('scripts/sync-release-to-r2.mjs'));
+  assert.equal(workflow.permissions.actions, 'read');
+  assert.ok(restore >= 0 && restore < sync);
   for (const variable of ['R2_ACCOUNT_ID', 'R2_BUCKET_NAME', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_PUBLIC_BASE_URL']) {
-    assert.equal(typeof sync.env[variable], 'string');
+    assert.equal(typeof steps[sync].env[variable], 'string');
   }
-  assert.match(sync.run, /sync-release-to-r2\.mjs/);
 });

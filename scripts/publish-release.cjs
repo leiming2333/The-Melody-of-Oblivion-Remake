@@ -34,6 +34,7 @@ async function verifyPublicationFiles(directory, manifest, keys = require('../sr
   }
   const sums = checksumLines(manifest.assets);
   if (await fs.readFile(path.join(directory, 'SHA256SUMS'), 'utf8') !== sums) throw new Error('Invalid SHA256SUMS');
+  return expected;
 }
 
 async function gh(args) {
@@ -41,9 +42,10 @@ async function gh(args) {
   return result.stdout;
 }
 
-async function assertSameAssets(local, remote) {
-  const expected = (await fs.readdir(local)).sort();
+async function assertSameAssets(local, remote, { files, legacyFiles } = {}) {
   const actual = (await fs.readdir(remote)).sort();
+  const expected = legacyFiles && actual.length === legacyFiles.length
+    ? legacyFiles : files ?? (await fs.readdir(local)).sort();
   if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error('Published release asset set is immutable; use a new version');
   for (const name of expected) {
     if (await hashFile(path.join(local, name)) !== await hashFile(path.join(remote, name))) throw new Error(`Published release asset is immutable: ${name}; use a new version`);
@@ -58,7 +60,11 @@ async function publishRelease(directory, tag, repository, run = gh, {
   assertTag(tag, manifest.version);
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository || '')) throw new Error('Invalid GitHub repository');
   await verifyManifest(directory, manifest);
-  await verifyPublicationFiles(directory, manifest, trustedKeys);
+  const bundleFiles = await verifyPublicationFiles(directory, manifest, trustedKeys);
+  const storageFiles = new Set(manifest.assets.filter(asset => asset.archiveOf).flatMap(({ name }) => [
+    name, `${name}.sha256`, `${name}.sig`, `${name}.sha256.sig`
+  ]));
+  const files = bundleFiles.filter(name => !storageFiles.has(name));
   const taggedCommit = (await run(['api', `repos/${repository}/commits/${tag}`, '--jq', '.sha'])).trim();
   if (taggedCommit !== manifest.commit) throw new Error('Remote release tag does not point to the verified source commit');
   let existing;
@@ -68,7 +74,7 @@ async function publishRelease(directory, tag, repository, run = gh, {
   try {
     if (existing && !existing.draft) {
       await run(['release', 'download', tag, '--repo', repository, '--dir', temporary]);
-      await assertSameAssets(directory, temporary);
+      await assertSameAssets(directory, temporary, { files, legacyFiles: bundleFiles });
       return { reused: true };
     }
     if (!existing) {
@@ -77,10 +83,12 @@ async function publishRelease(directory, tag, repository, run = gh, {
       await run(['release', 'create', tag, '--repo', repository, '--verify-tag', '--draft', ...(hasNotes ? ['--notes-file', notes] : ['--generate-notes'])]);
     }
     // Only drafts may be repaired. Published tags never reach this overwrite path.
-    const files = (await fs.readdir(directory)).sort();
+    for (const { name } of existing?.assets ?? []) {
+      if (storageFiles.has(name)) await run(['release', 'delete-asset', tag, name, '--repo', repository, '--yes']);
+    }
     await run(['release', 'upload', tag, '--repo', repository, '--clobber', ...files.map(name => path.join(directory, name))]);
     await run(['release', 'download', tag, '--repo', repository, '--dir', temporary]);
-    await assertSameAssets(directory, temporary);
+    await assertSameAssets(directory, temporary, { files });
     await run(['release', 'edit', tag, '--repo', repository, '--draft=false']);
     return { reused: false };
   } finally { await fs.rm(temporary, { recursive: true, force: true }); }

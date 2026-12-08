@@ -204,11 +204,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_BUCKET_NAME" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_PUBLIC_BASE_URL" ]; then
-            gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName,name,url,body,publishedAt > release-published/release.json
+            gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName,name,url,body,publishedAt,assets > release-published/release.json
             node scripts/sync-release-to-r2.mjs release-published "$RELEASE_TAG" release-published/release.json
           elif [ -n "$BLOB_READ_WRITE_TOKEN" ]; then
             echo '::notice::R2 synchronization is not configured; using Blob fallback.'
-            gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName,name,url,body,publishedAt > release-published/release.json
+            gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName,name,url,body,publishedAt,assets > release-published/release.json
             node scripts/sync-release-to-blob.mjs release-published "$RELEASE_TAG" release-published/release.json
           else
             echo '::notice::R2 and Blob synchronization are not configured; skipping object storage synchronization. GitHub assets are published.'

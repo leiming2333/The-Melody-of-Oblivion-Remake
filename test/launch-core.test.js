@@ -403,6 +403,37 @@ test('完整启动参数包含内存、继承类路径与离线账户信息', as
   assert.ok(yggdrasilPrepared.argumentsList.includes('little-access-token'));
 });
 
+test('NeoForge bootstrap 忽略继承的客户端 JAR 并保留游戏版本名称', async (t) => {
+  const gameDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'launcher-neoforge-arguments-test-'));
+  t.after(() => fs.rm(gameDirectory, { recursive: true, force: true }));
+  const profileId = 'neoforge-21.1.268';
+  const clientId = '1.21.1';
+  const clientJar = path.join(gameDirectory, 'versions', clientId, `${clientId}.jar`);
+  await writeVersion(gameDirectory, clientId, {
+    mainClass: 'net.minecraft.client.main.Main',
+    arguments: { jvm: ['-cp', '${classpath}'], game: ['--version', '${version_name}'] }
+  });
+  await writeVersion(gameDirectory, profileId, {
+    inheritsFrom: clientId,
+    mainClass: 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+    arguments: { jvm: ['-DignoreList=client-extra,${version_name}.jar'] }
+  });
+  await writeFile(clientJar);
+
+  const { argumentsList } = await prepareLaunch({
+    gameDirectory,
+    profileId,
+    account: { type: 'offline', name: 'Steve', uuid: offlineUuid('Steve') },
+    findJava: async () => 'java-test',
+    verifyFiles: async () => ({ complete: true })
+  });
+
+  assert.equal(argumentsList.find((argument) => argument.startsWith('-DignoreList=')),
+    `-DignoreList=client-extra,${clientId}.jar`);
+  assert.ok(argumentsList[argumentsList.indexOf('-cp') + 1].split(path.delimiter).includes(clientJar));
+  assert.equal(argumentsList[argumentsList.indexOf('--version') + 1], profileId);
+});
+
 test('TAR Java extraction preserves executable modes, directories and empty files', async (t) => {
   const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'launcher-tar-test-'));
   t.after(() => fs.rm(temporaryRoot, { recursive: true, force: true }));

@@ -46,6 +46,9 @@ async function fetchJson(fetchImpl, url, options = {}, timeoutMs = 15000) {
   }
 }
 
+const EXPIRED_MICROSOFT_GRANT = /AADSTS(?:700082|700084|50173)\b|grant.*expired|refresh token.*expired|must sign in again/i;
+const MICROSOFT_VERIFICATION_REQUIRED = /AADSTS(?:50076|50079)\b/i;
+
 function providerError(payload, fallback) {
   const description = [
     payload?.error_description,
@@ -60,8 +63,7 @@ function providerError(payload, fallback) {
   const code = description.match(/AADSTS\d+/i)?.[0]?.toUpperCase()
     ?? (Number(payload?.error_codes?.[0]) ? `AADSTS${Number(payload.error_codes[0])}` : '');
   const suffix = code ? `（${code}）` : '';
-  if (/AADSTS(?:700082|700084|50173)\b/i.test(code)
-      || /grant.*expired|refresh token.*expired|must sign in again/i.test(description)
+  if (EXPIRED_MICROSOFT_GRANT.test(`${code} ${description}`)
       || payload?.error === 'invalid_grant') {
     return `Microsoft 登录已失效，请在「账户管理」中点击「Microsoft 登录」重新授权，无需先删除账户${suffix}`;
   }
@@ -71,7 +73,7 @@ function providerError(payload, fallback) {
   if (['authorization_declined', 'access_denied'].includes(payload?.error)) {
     return `Microsoft 授权被拒绝，请重新登录并在浏览器中允许授权${suffix}`;
   }
-  if (/AADSTS(?:50076|50079)\b/i.test(code) || payload?.error === 'interaction_required') {
+  if (MICROSOFT_VERIFICATION_REQUIRED.test(code) || payload?.error === 'interaction_required') {
     return `Microsoft 账户需要额外验证，请重新登录并在浏览器中完成安全验证${suffix}`;
   }
   if (['invalid_client', 'unauthorized_client'].includes(payload?.error)) {
@@ -384,10 +386,10 @@ class MicrosoftAuthManager {
     if (Number(account.accessTokenExpiresAt) > Date.now() + 5 * 60 * 1000 && account.accessToken) {
       return account;
     }
-    const clientId = validateClientId(account.microsoftClientId ?? account.clientId);
     if (!account.microsoftRefreshToken) {
       throw microsoftLoginExpiredError('Microsoft 登录已过期，请重新登录');
     }
+    const clientId = validateClientId(account.microsoftClientId ?? account.clientId);
     const tokenResult = await postForm(this.fetchImpl, TOKEN_ENDPOINT, {
       grant_type: 'refresh_token',
       client_id: clientId,
@@ -395,9 +397,12 @@ class MicrosoftAuthManager {
       scope: MICROSOFT_SCOPE
     });
     if (!tokenResult.response.ok || !tokenResult.payload?.access_token) {
-      const message = providerError(tokenResult.payload, 'Microsoft 登录已过期，请重新登录');
-      if (tokenResult.payload?.error === 'invalid_grant'
-          || /AADSTS(?:700082|700084|50173)\b|grant.*expired|refresh token.*expired|must sign in again/i.test(message)) {
+      const payload = tokenResult.payload;
+      const message = providerError(payload, 'Microsoft 登录续期失败，请稍后重试');
+      if (['invalid_grant', 'expired_token', 'interaction_required'].includes(payload?.error)
+          || EXPIRED_MICROSOFT_GRANT.test(payload?.error_description)
+          || EXPIRED_MICROSOFT_GRANT.test(message)
+          || MICROSOFT_VERIFICATION_REQUIRED.test(message)) {
         throw microsoftLoginExpiredError(message);
       }
       throw new Error(message);

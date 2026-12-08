@@ -1,12 +1,12 @@
 function createModule({ options }) {
-  const { MinecraftLoaderManager } = require('../minecraft/loader-manager');
+  const { MinecraftLoaderCatalog } = require('../minecraft/loader-catalog');
   const { MinecraftSourceManager } = require('../minecraft/source-manager');
   const catalogs = new Map();
   function managerFor(config) {
     if (!catalogs.has(config.downloadSource)) {
       const sourceManager = new MinecraftSourceManager();
       sourceManager.setDownloadPreference(config.downloadSource);
-      catalogs.set(config.downloadSource, new MinecraftLoaderManager({ ...options, sourceManager }));
+      catalogs.set(config.downloadSource, new MinecraftLoaderCatalog({ ...options, sourceManager }));
     }
     return catalogs.get(config.downloadSource);
   }

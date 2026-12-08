@@ -280,3 +280,76 @@ test('authentication pending across a directory switch keeps the original target
   await f.switchTo('local');
   await assert.rejects(f.invoke('minecraft:set-mod-enabled', 'fixture', 'example.jar', true), /关闭游戏/);
 });
+
+test('Mod import reserves its directory before resolving the Mod path', async () => {
+  let entered, release;
+  const enteredLookup = new Promise((resolve) => { entered = resolve; });
+  const resumeLookup = new Promise((resolve) => { release = resolve; });
+  let imports = 0, deletions = 0;
+  const handlers = new Map();
+  const directory = path.resolve('minecraft-mod-reservation-fixture');
+  registerMinecraftIpc({
+    app: { isPackaged: false, getAppPath: () => directory },
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    createServices: () => ({
+      versionManager: {
+        async resolveModDirectory() { entered(); await resumeLookup; return directory; },
+        async deleteProfile() { deletions += 1; }
+      },
+      modManager: { async importFile() { imports += 1; } }
+    })
+  });
+  const invoke = (name, ...args) => handlers.get(name)({}, ...args);
+  const pending = invoke('minecraft:import-mod-file', 'fixture', path.join(directory, 'fixture.jar'));
+  await enteredLookup;
+  try {
+    await assert.rejects(invoke('minecraft:delete-version', 'fixture'), /等待当前安装或删除/);
+    assert.equal(deletions, 0);
+  } finally {
+    release();
+    await pending;
+  }
+  assert.equal(imports, 1);
+  await invoke('minecraft:delete-version', 'fixture');
+  assert.equal(deletions, 1);
+});
+
+test('switching directories drains old requests before disposing their services', async () => {
+  let mode = 'local';
+  let entered, release;
+  const oldScanStarted = new Promise((resolve) => { entered = resolve; });
+  const oldScanReleased = new Promise((resolve) => { release = resolve; });
+  const handlers = new Map();
+  const disposed = [];
+  const root = path.resolve('minecraft-service-lifecycle-fixture');
+  const app = { isPackaged: false, getAppPath: () => root, getPath: () => path.join(root, 'system') };
+  const local = resolveGameDirectory(app, 'local');
+  const system = resolveGameDirectory(app, 'system');
+  registerMinecraftIpc({
+    app,
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    settingsStore: { getState: async () => ({ gameDirectoryMode: mode }) },
+    createServices: ({ directory }) => ({
+      versionManager: { async listLocalProfiles() {
+        if (directory === local) {
+          entered();
+          await oldScanReleased;
+        }
+        return { gameDirectory: directory };
+      } },
+      async dispose() { disposed.push(directory); }
+    })
+  });
+  const scan = () => handlers.get('minecraft:list-local-versions')({});
+  const oldScan = scan();
+  await oldScanStarted;
+  mode = 'system';
+  try {
+    assert.equal((await scan()).gameDirectory, system);
+    assert.deepEqual(disposed, []);
+  } finally {
+    release();
+    assert.equal((await oldScan).gameDirectory, local);
+  }
+  assert.deepEqual(disposed, [local]);
+});

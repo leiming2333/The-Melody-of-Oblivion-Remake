@@ -134,7 +134,6 @@ function createBackgroundMinecraftServices({ app, directory, config, shell, crea
     })
   });
   const dispose = async () => { await Promise.all([...clients].map((client) => client.dispose())); };
-  app.once?.('before-quit', () => { void dispose(); });
   return new Proxy(services, { get: (target, name) => name === 'dispose' ? dispose : target[name] });
 }
 

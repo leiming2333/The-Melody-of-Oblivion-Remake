@@ -47,7 +47,7 @@ ARMv7 曾尝试用 QEMU 用户态替代原生验收：`ubuntu-24.04` 上注册 b
 
 版本标签 `v<package.json.version>` 触发公开发布。流程校验标签与检出的源码、锁文件及包内版本，等待八个目标的产物和七类原生报告验证通过，再生成并验证增量补丁，最后上传 draft 并公开。已有公开版本仅允许相同摘要的幂等重跑。发布前还会核对补丁清单、目标包摘要、补丁文件大小与 SHA-256。
 
-Cloudflare R2 同步完整发布清单中的八个更新包及六个额外的官网 ZIP。同步器逐个回读校验大小与 SHA-256，所有文件和补丁验证成功后才更新 `releases/latest.json`。配置 Vercel Blob 时可用作 R2 的备用镜像。手动回填从 GitHub 下载指定版本现有的发布产物，支持没有额外 ZIP 的历史版本。官网优先下载 ZIP，启动器继续使用各平台的更新包。详见 [对象存储下载](object-storage-downloads.md)。
+GitHub Release 提供八个更新包、增量补丁、已签名的完整发布清单和校验文件。清单中带 `archiveOf` 的六个 Windows 和 Linux ZIP 由对象存储提供。同步器逐个回读校验大小与 SHA-256，所有文件和补丁验证成功后才更新 `releases/latest.json`。配置 Vercel Blob 时可用作 R2 的备用镜像。手动回填优先恢复同一标签的完整 Actions 产物，历史版本也可从 GitHub Release 恢复。官网优先下载 ZIP，启动器继续使用各平台的更新包。详见 [对象存储下载](object-storage-downloads.md)。
 
 ## 本地交付检查
 

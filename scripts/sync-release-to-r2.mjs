@@ -167,6 +167,11 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
   ], trustedKeys);
   const metadata = JSON.parse(await readFile(metadataPath, 'utf8'));
   if (metadata.tagName !== tag) throw new Error('GitHub release metadata does not match the requested tag');
+  const repository = env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake';
+  const githubAssetNames = metadata.assets && new Set(metadata.assets.map(asset => asset.name));
+  const githubDownload = name => !githubAssetNames || githubAssetNames.has(name)
+    ? { github_download_url: `https://github.com/${repository}/releases/download/${encode(tag)}/${encode(name)}` }
+    : {};
   const client = createR2Client(config, fetchImpl, now);
   const manifestPath = `releases/${tag}/manifest.json`;
   const existingManifestResponse = await client.request('GET', manifestPath);
@@ -222,7 +227,7 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
       digest: `sha256:${item.sha256}`, object_storage_download_url: objectUrl(config, pathname),
       browser_download_url: objectUrl(config, pathname),
       object_storage_verified: true,
-      github_download_url: `https://github.com/${env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake'}/releases/download/${encode(tag)}/${encode(item.name)}` });
+      ...githubDownload(item.name) });
   }
   let patchCount = 0;
   if (patchManifest) {
@@ -232,7 +237,7 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
         await readFile(path.join(assetDirectory, patch.name)), patch, 'application/octet-stream');
       if (signatures.length) assets.push({ name: patch.name, size: patch.size,
         digest: `sha256:${patch.sha256}`, browser_download_url: objectUrl(config, `patches/${tag}/${patch.name}`),
-        github_download_url: `https://github.com/${env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake'}/releases/download/${encode(tag)}/${encode(patch.name)}` });
+        ...githubDownload(patch.name) });
     }
     const patchManifestPath = path.join(assetDirectory, PATCH_MANIFEST_NAME);
     const patchManifestBytes = await readFile(patchManifestPath);
@@ -243,7 +248,7 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
     if (signatures.length) assets.push({ name: PATCH_MANIFEST_NAME, size: patchManifestBytes.length,
       digest: `sha256:${createHash('sha256').update(patchManifestBytes).digest('hex')}`,
       browser_download_url: objectUrl(config, `patches/${tag}/${PATCH_MANIFEST_NAME}`),
-      github_download_url: `https://github.com/${env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake'}/releases/download/${encode(tag)}/${PATCH_MANIFEST_NAME}` });
+      ...githubDownload(PATCH_MANIFEST_NAME) });
   }
   const publishedNames = new Set(assets.map(item => item.name));
   const signatureFiles = signatures.flatMap(item => [item,
@@ -254,7 +259,7 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
     assets.push({ name: item.name, size: item.size, digest: `sha256:${item.sha256}`,
       browser_download_url: objectUrl(config, pathname),
       object_storage_download_url: objectUrl(config, pathname), object_storage_verified: true,
-      github_download_url: `https://github.com/${env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake'}/releases/download/${encode(tag)}/${encode(item.name)}` });
+      ...githubDownload(item.name) });
   }
   if (!existingManifest) {
     const putManifest = await client.request('PUT', manifestPath, Buffer.from(JSON.stringify(manifest)), {
@@ -271,7 +276,7 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
   }
   const latestPath = 'releases/latest.json';
   const release = { tag_name: tag, name: metadata.name || tag,
-    html_url: metadata.url || `https://github.com/${env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake'}/releases/tag/${encode(tag)}`,
+    html_url: metadata.url || `https://github.com/${repository}/releases/tag/${encode(tag)}`,
     body: metadata.body || '', published_at: metadata.publishedAt || null, assets };
   for (let attempt = 0; attempt < 3; attempt++) {
     // R2 returns a weak ETag for gzip-compressed responses; If-Match needs a strong ETag.

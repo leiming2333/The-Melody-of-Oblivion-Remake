@@ -54,7 +54,8 @@ async function main() {
   if (!response.ok) throw new Error(`Release metadata HTTP ${response.status}`);
   const release = await response.json();
   const target = releaseTargets.targets.find(item => item.id === 'windows-x64');
-  const asset = [target.archiveFilename, target.filename]
+  const preferredNames = sourceFilter === 'github' ? [target.filename] : [target.archiveFilename, target.filename];
+  const asset = preferredNames
     .map(name => release.assets?.find(item => item?.name === name)).find(Boolean);
   if (!asset || !/^v\d+\.\d+\.\d+$/.test(release.tag_name) || !Number.isSafeInteger(asset.size)
     || asset.size < rounds * 4 * MIB || !/^sha256:[a-f\d]{64}$/i.test(asset.digest ?? '')) {
@@ -66,7 +67,8 @@ async function main() {
     { label: 'R2', url: `https://downloads.melodyoblivion.xyz${path}` },
     { label: 'Blob', url: `${BLOB}${path}` },
     { label: 'GitHub', url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${release.tag_name}/${name}` }
-  ].filter(source => !sourceFilter || source.label.toLowerCase() === sourceFilter);
+  ].filter(source => (!sourceFilter || source.label.toLowerCase() === sourceFilter)
+    && (source.label !== 'GitHub' || !asset.archive_of));
   console.log(`Read-only sample benchmark: ${release.tag_name}, ${name}, ${rounds} rounds, 4 MiB per mode/source/round.`);
   console.log('Single mode = one 4 MiB Range; parallel mode = four 1 MiB Ranges. No full installer is saved.');
   const measurements = [];

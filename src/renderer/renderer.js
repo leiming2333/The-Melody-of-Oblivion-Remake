@@ -166,7 +166,6 @@ let fabricApiUi;
 let lastDownloadFailed = false;
 let versionDeleteActive = false;
 let versionVerifyActive = false;
-let modpackInstallActive = false;
 let launchRequestActive = false;
 let downloadCancelRequested = false;
 let activeTaskId = '';
@@ -1040,7 +1039,7 @@ async function copyMicrosoftDeviceCode(code = microsoftDeviceCode.textContent, n
   }
 }
 
-async function beginMicrosoftLogin() {
+async function beginMicrosoftLogin({ reauthenticating = false } = {}) {
   if (microsoftLoginActive) return;
   if (!accountsApi?.beginMicrosoft || !accountsApi?.completeMicrosoft) {
     showToast('请在 Electron 启动器中使用 Microsoft 登录');
@@ -1051,7 +1050,9 @@ async function beginMicrosoftLogin() {
   setMicrosoftLoginBusy(true);
   microsoftDevicePanel.hidden = false;
   microsoftDeviceCode.textContent = '正在连接…';
-  microsoftLoginHint.textContent = '正在向 Microsoft 申请登录代码';
+  microsoftLoginHint.textContent = reauthenticating
+    ? 'Microsoft 登录已过期，已自动退出。正在申请新的登录代码…'
+    : '正在向 Microsoft 申请登录代码';
   try {
     const session = await accountsApi.beginMicrosoft();
     if (requestId !== microsoftLoginRequestId) {
@@ -1087,16 +1088,8 @@ async function beginMicrosoftLogin() {
 }
 
 async function reauthenticateExpiredMicrosoft() {
-  try {
-    accountState = await accountsApi.getState();
-    updateAccountCard();
-    renderAccountList();
-    openAccountManagement();
-    microsoftLoginHint.textContent = '登录已过期，正在申请新的 Microsoft 登录代码';
-    void beginMicrosoftLogin();
-  } catch (error) {
-    showProblem(error, 'Microsoft 重新登录失败');
-  }
+  openAccountManagement();
+  await beginMicrosoftLogin({ reauthenticating: true });
 }
 
 async function cancelMicrosoftLogin() {
@@ -1116,7 +1109,7 @@ async function downloadJavaAndLaunch(majorVersion) {
     return;
   }
   if (javaFixActive || javaDownloadActive || launchRequestActive
-      || versionDownloadActive || modpackInstallActive || modImportActive) {
+      || versionDownloadActive || modImportActive) {
     showToast('请先等待当前任务完成');
     return;
   }
@@ -1492,6 +1485,24 @@ async function addSelectedFabricApi() {
   return installVersionSelection({ apiOnly: selectedLoaderVersion()?.installed === true });
 }
 
+function startInstallTask(label) {
+  versionDownloadActive = true;
+  activeTaskId = crypto.randomUUID();
+  activeDownloadLabel = label;
+  downloadCancellable = true;
+  downloadCancelRequested = false;
+  lastDownloadProgress = null;
+  return activeTaskId;
+}
+
+function finishInstallTask(taskId) {
+  if (taskId !== activeTaskId) return;
+  versionDownloadActive = false;
+  activeTaskId = '';
+  downloadCancellable = true;
+  downloadCancelRequested = false;
+}
+
 async function installVersionSelection({ apiOnly = false, forceReinstall = false } = {}) {
   const version = selectedRemoteVersion();
   const loaderType = loaderTypeSelect.value;
@@ -1544,13 +1555,8 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
     }
   }
 
-  versionDownloadActive = true;
-  activeTaskId = crypto.randomUUID();
-  downloadCancellable = true;
-  downloadCancelRequested = false;
+  const taskId = startInstallTask(apiOnly ? `Minecraft ${version.id} · Fabric API` : loaderLabel);
   lastDownloadFailed = false;
-  lastDownloadProgress = null;
-  activeDownloadLabel = apiOnly ? `Minecraft ${version.id} · Fabric API` : loaderLabel;
   updateVersionAction();
   homeStatus.hidden = false;
   versionCatalog.disabled = true;
@@ -1562,7 +1568,7 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
   cancelDownloadButton.hidden = false;
   cancelDownloadButton.disabled = false;
   downloadStatus.hidden = false;
-  updateDownloadProgress({ taskId: activeTaskId, phase: 'preparing', message: `正在准备 ${activeDownloadLabel}…` });
+  updateDownloadProgress({ taskId, phase: 'preparing', message: `正在准备 ${activeDownloadLabel}…` });
   gameStatus.textContent = `正在安装 ${activeDownloadLabel}`;
   statusBadge.textContent = 'DOWNLOAD';
 
@@ -1570,15 +1576,15 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
     let result;
     if (apiOnly) {
       if (!minecraft?.installFabricApi) throw new Error('当前环境不支持单独添加 Fabric API，请重新打开启动器');
-      result = await minecraft.installFabricApi({ taskId: activeTaskId, gameVersion: version.id,
+      result = await minecraft.installFabricApi({ taskId, gameVersion: version.id,
         profileId: loader.profileId, fabricApiVersionId,
         ...(expectedGameDirectory ? { expectedGameDirectory } : {}) });
     } else if (repairExisting) {
-      result = await minecraft.repairVersion(expectedProfileId, { taskId: activeTaskId,
+      result = await minecraft.repairVersion(expectedProfileId, { taskId,
         ...(expectedGameDirectory ? { expectedGameDirectory } : {}) });
     } else if (minecraft?.installLoader) {
       result = await minecraft.installLoader({
-        taskId: activeTaskId,
+        taskId,
         gameVersion: version.id,
         loaderType,
         loaderVersion: loader.version,
@@ -1590,7 +1596,7 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
       for (let completedFiles = 0; completedFiles <= 20; completedFiles += 1) {
         if (downloadCancelRequested) throw new Error('下载已取消');
         updateDownloadProgress({
-          taskId: activeTaskId,
+          taskId,
           phase: completedFiles === 20 ? 'complete' : 'downloading',
           message: `正在下载预览文件 ${completedFiles}/20`,
           completedFiles,
@@ -1613,7 +1619,7 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
     renderLoaderCatalog();
     useVersion(result.profileId ?? version.id, loaderLabel);
     const apiLabel = result.fabricApi?.version ? ` + Fabric API ${result.fabricApi.version}` : '';
-    updateDownloadProgress({ taskId: activeTaskId, phase: 'complete', message: apiOnly
+    updateDownloadProgress({ taskId, phase: 'complete', message: apiOnly
       ? `Fabric API ${result.fabricApi?.version ?? ''} 已添加到 Minecraft ${version.id}`
       : repairExisting ? `${loaderLabel} 文件校验与补齐完成` : `${loaderLabel}${apiLabel} 安装完成` });
     if (result.fabricApi?.cleanupWarning) showToast(result.fabricApi.cleanupWarning, true);
@@ -1626,7 +1632,7 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
   } catch (error) {
     const message = readableError(error);
     const cancelled = error?.code === 'TASK_CANCELLED' || error?.name === 'AbortError' || message === '下载已取消';
-    updateDownloadProgress({ taskId: activeTaskId, phase: cancelled ? 'cancelled' : 'failed',
+    updateDownloadProgress({ taskId, phase: cancelled ? 'cancelled' : 'failed',
       message: cancelled ? '下载已取消，已校验文件可在下次安装时复用'
         : `下载失败：${message}。${apiOnly ? '可点击「添加 Fabric API」重试。' : '可重新点击「重试」再次下载。'}` });
     if (!downloadProgress.hasAttribute('value')) downloadProgress.value = 0;
@@ -1643,11 +1649,8 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
       showToast('已取消下载，可重新安装');
     }
   } finally {
-    versionDownloadActive = false;
-    activeTaskId = '';
-    downloadCancellable = true;
+    finishInstallTask(taskId);
     homeStatus.hidden = false;
-    downloadCancelRequested = false;
     cancelDownloadButton.hidden = true;
     cancelDownloadButton.disabled = false;
     versionCatalog.disabled = false;
@@ -2147,22 +2150,11 @@ async function confirmModpack(info) {
 
 async function withModpackUi(callback) {
   try {
-    modpackUiModule ??= import('./modules/modpack-ui.mjs').then(({ createModpackUi }) => createModpackUi({ state: {
-      get versionDownloadActive() { return versionDownloadActive; },
-      set versionDownloadActive(value) { versionDownloadActive = value; },
-      get modpackInstallActive() { return modpackInstallActive; },
-      set modpackInstallActive(value) { modpackInstallActive = value; },
-      get downloadCancelRequested() { return downloadCancelRequested; },
-      set downloadCancelRequested(value) { downloadCancelRequested = value; },
-      get activeDownloadLabel() { return activeDownloadLabel; },
-      set activeDownloadLabel(value) { activeDownloadLabel = value; },
-      get activeTaskId() { return activeTaskId; },
-      set activeTaskId(value) { activeTaskId = value; },
-      get downloadCancellable() { return downloadCancellable; },
-      set downloadCancellable(value) { downloadCancellable = value; }
-    }, showToast, showProblem, minecraft, loaderNames, cancelDownloadButton, downloadStatus, gameStatus,
+    modpackUiModule ??= import('./modules/modpack-ui.mjs').then(({ createModpackUi }) => createModpackUi({
+      installTask: { isActive: () => versionDownloadActive, start: startInstallTask, finish: finishInstallTask },
+      showToast, showProblem, minecraft, loaderNames, cancelDownloadButton, downloadStatus, gameStatus,
       statusBadge, updateDownloadProgress, updateVersionAction, delay, loadLocalProfiles,
-      useVersion, readableError, confirmPack: confirmModpack, newTaskId: () => crypto.randomUUID(),
+      useVersion, readableError, confirmPack: confirmModpack,
       openTask: openActiveTask, openExternal: (url) => environment?.shell?.openExternal(url),
       updateTaskEntry: ({ retry }) => {
         retryTaskButton.hidden = !retry;
@@ -2220,7 +2212,7 @@ document.addEventListener('drop', async (event) => {
     showToast('请拖入 Mod .jar，或 Modrinth .mrpack / CurseForge .zip 整合包');
     return;
   }
-  if (modImportActive || versionDownloadActive || versionDeleteActive || modpackInstallActive || launchRequestActive || javaFixActive) {
+  if (modImportActive || versionDownloadActive || versionDeleteActive || launchRequestActive || javaFixActive) {
     showToast('请先等待当前任务完成后再导入');
     return;
   }
@@ -2316,14 +2308,20 @@ async function launchSelectedVersion() {
       });
     showToast(result.pid ? `游戏已启动（PID ${result.pid}）` : '游戏启动参数已生成');
   } catch (error) {
+    if (error.code === 'MICROSOFT_AUTH_EXPIRED') {
+      if (gameProcessKey('', launchDirectory) === gameProcessKey('')) {
+        gameStatus.textContent = '请重新登录 Microsoft 账户';
+        statusBadge.textContent = 'READY';
+      }
+      void reauthenticateExpiredMicrosoft();
+      return;
+    }
     if (gameProcessKey('', launchDirectory) !== gameProcessKey('')) return;
     const message = readableError(error);
     gameStatus.textContent = '游戏启动失败';
     statusBadge.textContent = 'ERROR';
     const requiredJava = message.match(/需要 Java (\d+)/);
-    if (/Microsoft 登录已过期，已自动退出/.test(message)) {
-      await reauthenticateExpiredMicrosoft();
-    } else if (requiredJava && minecraft?.downloadJava) {
+    if (requiredJava && minecraft?.downloadJava) {
       // 缺少所需 Java：提供一键下载并自动重试，而不是只给一条错误信息
       showProblem(error, '游戏启动失败', { javaFix: Number(requiredJava[1]) });
     } else if (requiredJava) {
