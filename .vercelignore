@@ -2,6 +2,13 @@ node_modules
 src/*
 !src/shared/
 !src/shared/**
+# The website API authenticates mirror archives using the updater trust files.
+!src/main/
+src/main/*
+!src/main/updater/
+src/main/updater/*
+!src/main/updater/release-signature.js
+!src/main/updater/release-trust.json
 test
 release*/
 .git
