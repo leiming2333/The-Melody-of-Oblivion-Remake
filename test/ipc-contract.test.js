@@ -45,7 +45,10 @@ async function scanMainRegistrations() {
     for (const match of source.matchAll(/\bregisterTaskHandler\(\s*ipcMain\s*,\s*['"]([^'"]+)['"]/g)) {
       add(match[1], 'task');
     }
-    if (file.endsWith(path.join('minecraft', 'ipc.js'))) {
+    // minecraft 的 IPC 注册集中在本目录的 ipc*.js 里（ipc.js 及其按域拆出的模块），
+    // 这些文件用本地的 handle/handleTask 包装注册，需要额外扫描一层。
+    const relative = path.relative(root, file);
+    if (/^src[\\/]main[\\/]minecraft[\\/]ipc[\w-]*\.js$/.test(relative)) {
       for (const match of source.matchAll(/\b(handle|handleTask)\(\s*['"]([^'"]+)['"]/g)) {
         add(match[2], match[1] === 'handleTask' ? 'task' : 'invoke');
       }
