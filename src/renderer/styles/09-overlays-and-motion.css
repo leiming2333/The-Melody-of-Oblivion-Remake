@@ -1,0 +1,189 @@
+.toast {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  right: 28px;
+  bottom: 70px;
+  z-index: 40;
+  width: fit-content;
+  max-width: min(340px, calc(100vw - 32px));
+  max-height: calc(100vh - 90px);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 12px 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  background: var(--panel-card-highlight), rgba(17, 14, 16, 0.88);
+  box-shadow: var(--panel-shadow);
+  color: var(--panel-ink);
+  font-size: 11px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(12px);
+  transition: opacity 180ms ease, transform 180ms ease;
+  -webkit-backdrop-filter: blur(16px) saturate(1.16);
+  backdrop-filter: blur(16px) saturate(1.16);
+}
+
+.toast.is-error {
+  top: 60px;
+  left: 16px;
+  right: auto;
+  bottom: auto;
+  border-color: rgba(224, 104, 95, 0.65);
+  color: #ffc0b9;
+  transform: translateY(-8px);
+}
+
+.modpack-drop-overlay {
+  position: absolute;
+  z-index: 80;
+  display: grid;
+  inset: 10px;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  border: 1px dashed var(--launcher-accent);
+  border-radius: 4px;
+  color: var(--panel-ink);
+  background: var(--panel-card-highlight), rgba(17, 14, 16, 0.86);
+  backdrop-filter: blur(16px) saturate(1.16);
+  pointer-events: none;
+  box-shadow: var(--panel-shadow);
+  -webkit-backdrop-filter: blur(16px) saturate(1.16);
+}
+
+.modpack-drop-overlay[hidden] {
+  display: none;
+}
+
+.modpack-drop-overlay > span {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  font-size: 26px;
+  color: var(--control-ink);
+  background: var(--control-highlight), var(--control-surface);
+  box-shadow: var(--control-shadow);
+}
+
+.modpack-drop-overlay strong {
+  font-size: 16px;
+}
+
+.modpack-drop-overlay small {
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 10px;
+}
+
+.toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 1080px) {
+  .launch-deck {
+    right: 22px;
+    width: 318px;
+  }
+}
+
+@media (max-height: 700px) {
+  .launch-deck {
+    bottom: 41px;
+  }
+
+  .launch-button {
+    min-height: 64px;
+  }
+}
+
+@media (max-height: 520px) {
+  .settings-dialog form {
+    padding: 20px 24px;
+  }
+
+  .dialog-header {
+    margin-bottom: 18px;
+  }
+
+  .setting-group {
+    margin-bottom: 17px;
+  }
+
+  .dialog-actions {
+    margin-top: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #downloadProgress:indeterminate,
+  #javaDownloadProgress:indeterminate,
+  #launcherUpdateProgress:indeterminate {
+    animation: none;
+    background-position: 50% 0;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.rename-dialog {
+  width: min(360px, calc(100vw - 48px));
+}
+
+.rename-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px 20px;
+}
+
+.rename-field input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.rename-field input:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.rename-hint {
+  margin: 0;
+  color: var(--panel-muted);
+  font-size: 11px;
+}
+
+/* Reuse the final control geometry so asynchronous data does not shift the layout. */
+.startup-placeholder {
+  color: transparent !important;
+  border-radius: 4px;
+  background-image: linear-gradient(100deg, rgba(255, 255, 255, 0.07) 20%, rgba(255, 255, 255, 0.18) 50%, rgba(255, 255, 255, 0.07) 80%) !important;
+  background-size: 200% 100%;
+  animation: startup-placeholder-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes startup-placeholder-pulse {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-placeholder { animation: none; }
+}

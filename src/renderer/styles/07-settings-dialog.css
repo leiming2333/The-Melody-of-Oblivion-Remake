@@ -1,0 +1,420 @@
+.setting-group {
+  margin: 0 0 24px;
+}
+
+.setting-group > label,
+.setting-heading label {
+  display: block;
+  margin-bottom: 9px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+}
+
+.setting-group > .check-setting {
+  display: flex;
+  margin-top: 12px;
+  color: var(--panel-muted);
+  font-size: 11px;
+}
+
+.setting-group select {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  appearance: none;
+  padding-right: 38px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--control-muted) 50%),
+    linear-gradient(135deg, var(--control-muted) 50%, transparent 50%),
+    var(--control-surface);
+  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%, 0 0;
+  background-repeat: no-repeat;
+  background-size: 5px 5px, 5px 5px, 100% 100%;
+  font-size: 12px;
+}
+
+.setting-group > summary {
+  margin-bottom: 12px;
+  color: var(--panel-ink);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+#microsoftClientIdInput {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--control-radius);
+  color: var(--panel-ink);
+  background: var(--panel-card);
+  font-size: 11px;
+}
+
+#microsoftClientIdInput:disabled { opacity: 0.65; }
+#microsoftClientIdInput:invalid { border-color: var(--danger-border); }
+
+.java-path-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+}
+
+.java-path-picker select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.java-download-panel {
+  margin-top: 12px;
+}
+
+.java-download-panel > label {
+  display: block;
+  margin-bottom: 6px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 11px;
+}
+
+.java-download-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.java-download-picker button {
+  height: 36px;
+  white-space: nowrap;
+  padding: 0 12px;
+  font-size: 11px;
+}
+
+.java-download-panel progress {
+  width: 100%;
+  height: 6px;
+  margin-top: 8px;
+  accent-color: var(--launcher-accent);
+}
+
+.java-download-panel p {
+  overflow-wrap: anywhere;
+}
+
+.java-progress-status {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.java-progress-status p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.java-progress-status strong {
+  flex: 0 0 auto;
+  color: #e49a73;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+}
+
+#downloadProgress,
+#javaDownloadProgress,
+#launcherUpdateProgress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+#downloadProgress[hidden],
+#javaDownloadProgress[hidden],
+#launcherUpdateProgress[hidden] {
+  display: none;
+}
+
+progress::-webkit-progress-bar {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+progress::-webkit-progress-value {
+  background: var(--launcher-accent);
+}
+
+progress::-moz-progress-bar {
+  background: var(--launcher-accent);
+}
+
+#downloadProgress:indeterminate,
+#javaDownloadProgress:indeterminate,
+#launcherUpdateProgress:indeterminate {
+  background-image: linear-gradient(var(--launcher-accent), var(--launcher-accent));
+  background-size: 32% 100%;
+  background-repeat: no-repeat;
+  animation: progress-waiting 1.3s linear infinite;
+}
+
+progress:indeterminate::-webkit-progress-bar,
+progress:indeterminate::-webkit-progress-value {
+  background: transparent;
+}
+
+progress:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+
+@keyframes progress-waiting {
+  from { background-position: -48% 0; }
+  to { background-position: 148% 0; }
+}
+
+.java-path-picker button {
+  min-width: 66px;
+  height: 36px;
+  padding: 0 14px;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.java-path-picker button:hover:not(:disabled) {
+  border-color: var(--launcher-accent);
+  filter: brightness(1.08);
+}
+
+.java-path-picker button:disabled {
+  cursor: wait;
+  opacity: 0.52;
+}
+
+.setting-group p {
+  margin: 8px 0 0;
+  color: var(--panel-muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.text-link-button {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(239, 170, 131, 0.7);
+  cursor: pointer;
+  font-size: 10px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.text-link-button:hover {
+  color: #efaa83;
+}
+
+.sponsor-support-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 8px 0 0;
+  font-size: 10px;
+}
+
+.sponsor-support-name {
+  flex: none;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.sponsor-support-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.sponsor-support-links a {
+  color: rgba(239, 170, 131, 0.7);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sponsor-support-links a:hover {
+  color: #efaa83;
+}
+
+.sponsor-support-links a:focus-visible {
+  outline: 1px solid #efaa83;
+  outline-offset: 2px;
+}
+
+.download-setting-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.1fr;
+  gap: 8px;
+}
+
+.download-setting-grid label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding-left: 9px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  color: var(--panel-muted);
+  background: var(--panel-card-highlight), var(--panel-card);
+  font-size: 9px;
+}
+
+.download-setting-grid select {
+  min-width: 0;
+  height: 36px;
+  padding: 0 28px 0 7px;
+  font-size: 10px;
+}
+
+.download-setting-grid label:focus-within {
+  border-color: rgba(221, 145, 107, 0.78);
+}
+
+.setting-heading label {
+  margin-bottom: 0;
+}
+
+.setting-heading output {
+  color: #e8a17b;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+}
+
+.memory-setting input {
+  width: 100%;
+  margin-top: 16px;
+  accent-color: var(--launcher-accent);
+}
+
+.check-setting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--panel-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.check-setting input {
+  position: absolute;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  opacity: 0;
+}
+
+.check-setting span {
+  position: relative;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--control-surface);
+  flex-shrink: 0;
+  box-shadow: var(--control-shadow);
+}
+
+.check-setting input:checked + span {
+  border-color: var(--launcher-accent);
+  background: var(--control-surface);
+  box-shadow: var(--control-shadow), inset 0 -2px 0 var(--launcher-accent);
+}
+
+.check-setting input:checked + span::after {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  width: 4px;
+  height: 8px;
+  border-right: 2px solid var(--control-ink);
+  border-bottom: 2px solid var(--control-ink);
+  content: "";
+  transform: rotate(45deg);
+}
+
+.launcher-update-setting {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 24px 0 12px;
+  padding: 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  background: var(--panel-card-highlight), var(--panel-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.launcher-update-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.launcher-update-copy label {
+  display: block;
+  margin-bottom: 5px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+}
+
+.launcher-update-setting .launcher-update-copy p {
+  margin: 0;
+}
+
+.launcher-update-copy progress {
+  width: 100%;
+  height: 4px;
+  margin-top: 8px;
+  accent-color: var(--launcher-accent);
+}
+
+.launcher-update-setting > button {
+  min-width: 88px;
+  height: 32px;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.launcher-update-setting > button:disabled {
+  cursor: wait;
+  opacity: 0.48;
+}
+
+.launcher-update-setting > button[hidden], .task-actions button[hidden],
+.modpack-recovery[hidden], .setting-group[hidden] { display: none; }
+.launcher-update-setting { flex-wrap: wrap; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.modpack-recovery { margin: 12px 0; padding: 12px; border: 1px solid var(--panel-border); border-radius: 3px; background: var(--panel-card-highlight), var(--panel-card); }
+.modpack-recovery > strong { font-size: 12px; color: #efaa83; }
+.modpack-recovery p { font-size: 11px; line-height: 1.7; color: rgba(255,255,255,.7); }
+.modpack-recovery ul { list-style: none; margin: 10px 0; padding: 0; max-height: 150px; overflow-y: auto; }
+.modpack-recovery li { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.modpack-recovery li > span { min-width: 0; flex: 1; font-size: 11px; overflow-wrap: anywhere; }
+.modpack-recovery li button { flex-shrink: 0; font-size: 10px; padding: 6px; }
+.modpack-recovery button:disabled { opacity: .5; cursor: wait; }
+
+.dialog-actions {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.version-dialog .version-dialog-actions {
+  margin-top: 12px;
+  padding-top: 10px;
+}
+

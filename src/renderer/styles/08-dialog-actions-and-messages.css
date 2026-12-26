@@ -1,0 +1,113 @@
+@media (max-width: 520px) {
+  .version-dialog form { padding: 14px; }
+  .version-card-grid { grid-template-columns: minmax(0, 1fr); }
+  .loader-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .version-dialog-actions { gap: 6px; }
+  .version-dialog-actions .dialog-action-spacer { display: none; }
+}
+
+.dialog-action-spacer {
+  flex: 1;
+}
+
+.dialog-actions button,
+.startup-actions button,
+.task-actions button,
+#fabricApiRetryButton {
+  min-width: 68px;
+  height: 32px;
+  border-radius: var(--control-radius);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 0 10px;
+}
+
+.task-actions button { padding: 0 12px; }
+
+.dialog-actions button:disabled,
+.startup-actions button:disabled,
+.dialog-close:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.secondary-dialog-button {
+  font-weight: 400;
+}
+
+.primary-dialog-button {
+  font-weight: 600;
+  box-shadow: var(--control-shadow), inset 0 -2px 0 var(--launcher-accent);
+}
+
+.cancel-download-button {
+  border: 1px solid var(--danger-border);
+  color: var(--danger-ink);
+  background: rgba(114, 43, 42, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.delete-version-button {
+  border: 1px solid var(--danger-border);
+  color: var(--danger-ink);
+  background: rgba(114, 43, 42, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.delete-version-button:hover:not(:disabled) {
+  border-color: rgba(239, 126, 117, 0.82);
+  background: rgba(126, 47, 45, 0.24);
+}
+
+.cancel-download-button:hover:not(:disabled) {
+  border-color: rgba(239, 126, 117, 0.9);
+  background: rgba(126, 47, 45, 0.34);
+}
+
+.cancel-download-button:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}
+
+.cancel-download-button[hidden] {
+  display: none;
+}
+
+.problem-dialog {
+  width: min(460px, calc(100vw - 48px));
+}
+
+.problem-message,
+.problem-advice {
+  margin: 16px 0;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.problem-message { color: #ffc0b9; }
+.problem-advice { color: rgba(255, 255, 255, 0.8); }
+.problem-dialog details { font-size: 11px; color: rgba(255, 255, 255, 0.6); }
+.problem-dialog summary { cursor: pointer; }
+.problem-dialog p,
+.problem-dialog pre { user-select: text; -webkit-user-select: text; }
+.problem-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow-y: auto; }
+.problem-dialog .dialog-actions { flex-wrap: wrap; }
+.problem-dialog button[hidden] { display: none; }
+.problem-dialog .dialog-header { gap: 12px; }
+.problem-dialog .dialog-header > div { min-width: 0; }
+.problem-dialog .dialog-header h2 { font-size: 22px; overflow-wrap: anywhere; }
+.problem-dialog .dialog-close { flex-shrink: 0; }
+#modpackConfirmSummary { white-space: pre-line; }
+
+.fabric-api-target { margin: 12px 0 6px; font-size: 12px; overflow-wrap: anywhere; }
+.fabric-api-description,
+.fabric-api-status { margin: 8px 0; font-size: 12px; line-height: 1.6; color: rgba(255, 255, 255, 0.8); }
+.fabric-api-check { margin: 12px 0; }
+.fabric-api-check[hidden] { display: none; }
+.fabric-api-version { display: block; margin: 10px 0 6px; font-size: 12px; }
+#fabricApiVersionSelect { width: 100%; min-height: 32px; }
+.fabric-api-status { min-height: 38px; overflow-wrap: anywhere; }
+.fabric-api-status[data-state="error"] { color: #ffc0b9; }
+.fabric-api-dialog .dialog-actions { gap: 8px; }
+
