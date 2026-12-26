@@ -46,6 +46,22 @@ function loadGameProcessKey(source, context) {
     source.indexOf('const reportedRecoveryFiles =')), context);
 }
 
+// 提示与问题对话框已移到 modules/feedback.js；按页面加载同一份源码，
+// 让测试覆盖真实模块而不是 renderer.js 里的函数切片。
+function installFeedback(context) {
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/modules/feedback.js'), 'utf8');
+  vm.runInContext(source, context);
+  const api = context.launcherUiModules.createFeedback({
+    toast: context.toast ?? {},
+    onJavaFix: (majorVersion) => context.downloadJavaAndLaunch?.(majorVersion)
+  });
+  context.showProblem = api.showProblem;
+  context.problemGuidance = api.problemGuidance;
+  context.readableError = api.readableError;
+  context.delay = api.delay;
+  context.showToast ??= api.showToast;
+}
+
 test('问题提示提供重新登录入口、保留错误信息并重置上次展开状态', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
   let shown = 0;
@@ -57,7 +73,7 @@ test('问题提示提供重新登录入口、保留错误信息并重置上次�
   const context = { document: { querySelector: (selector) => nodes[selector] } };
   installUiBoundaries(context);
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('function readableError('), source.indexOf('function setAccountHint(')), context);
+  installFeedback(context);
   const expired = "Error invoking remote method 'minecraft:launch-version': Error: AADSTS70000: The grant is expired. The user must sign in again.";
   context.showProblem({ message: expired }, '游戏启动失败');
   assert.equal(nodes['#problemTitle'].textContent, '需要重新登录');
@@ -1677,8 +1693,7 @@ test('problem dialog offers a one-click Java fix wired to the download flow', ()
   };
   installUiBoundaries(context);
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('function readableError('),
-    source.indexOf('function setAccountHint(')), context);
+  installFeedback(context);
 
   context.showProblem(new Error('该游戏版本需要 Java 21，请在设置的 Java 环境旁下载对应运行环境'),
     '游戏启动失败', { javaFix: 21 });
