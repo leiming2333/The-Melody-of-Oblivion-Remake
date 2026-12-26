@@ -1,7 +1,9 @@
-const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { createTaskError, registerTaskHandler } = require('../../shared/task-errors');
+const { createInstallationHandlers } = require('./ipc-installation');
+const { createInstanceHandlers } = require('./ipc-instance');
+const { createModpackHandlers } = require('./ipc-modpack');
 
 function systemGameDirectory(app, platform = process.platform) {
   if (platform === 'win32') return path.join(app.getPath('appData'), '.minecraft');
@@ -36,6 +38,10 @@ function assertExpectedDirectory(directory, expected, message) {
   }
 }
 
+// Minecraft IPC 入口。目录绑定、任务登记、目录级互斥和启动器窗口状态这类
+// 跨通道状态留在这里；单个通道的实现按域放在 ipc-installation / ipc-modpack /
+// ipc-instance。通道名、注册方式与注册顺序仍然全部写在本文件末尾，注册时机
+// 仍然是 registerMinecraftIpc 被调用时。
 function registerMinecraftIpc({
   app,
   ipcMain,
@@ -243,413 +249,65 @@ function registerMinecraftIpc({
     }
   }
 
+  // 各 ipc-*.js 的 handler 通过这个上下文取共享状态与公共流程。currentBinding
+  // 是可重新绑定的闭包变量，因此用 getter 暴露，读取语义与拆分前一致。
+  const context = {
+    BrowserWindow,
+    dialog,
+    shell,
+    getSettingsStore,
+    getAccountStore,
+    getMicrosoftAuth,
+    getYggdrasilAuth,
+    createFabricApiCatalog,
+    activeDownloads,
+    gameProcesses,
+    hiddenGameKeys,
+    get currentBinding() { return currentBinding; },
+    assertExpectedDirectory,
+    bindDirectory,
+    applyDownloadSettings,
+    runDownloadTask,
+    taskGroupBusy,
+    withFileMutation,
+    recoveryOutcome
+  };
+  const installation = createInstallationHandlers(context);
+  const modpack = createModpackHandlers(context);
+  const instance = createInstanceHandlers(context);
 
-  handle('minecraft:list-versions', async (scope, _event, options = {}) => {
-    const { services } = await applyDownloadSettings(scope);
-    return services.downloader.listVersions({ force: options.force === true });
-  });
+  handle('minecraft:list-versions', installation.listVersions);
+  handle('minecraft:list-local-versions', installation.listLocalVersions);
+  handle('minecraft:get-java-requirement', installation.getJavaRequirement);
+  handleTask('minecraft:detect-java', installation.detectJava);
+  handleTask('minecraft:download-java', installation.downloadJava);
+  handle('minecraft:cancel-java-download', installation.cancelJavaDownload);
 
-  handle('minecraft:list-local-versions', async (scope) => {
-    const { services } = await bindDirectory(scope);
-    return services.versionManager.listLocalProfiles();
-  });
+  handleTask('minecraft:inspect-modpack', modpack.inspectModpack);
+  handleTask('minecraft:choose-modpack', modpack.chooseModpack);
+  handleTask('minecraft:get-modpack-recovery', modpack.getModpackRecovery);
+  handleTask('minecraft:install-modpack', modpack.installModpack);
+  handleTask('minecraft:resume-modpack', modpack.resumeModpack);
+  handleTask('minecraft:select-missing-modpack-file', modpack.selectMissingModpackFile);
+  handleTask('minecraft:discard-modpack-session', modpack.discardModpackSession);
 
-  handle('minecraft:get-java-requirement', async (scope, _event, targetId) => {
-    const { services } = await bindDirectory(scope);
-    return services.versionManager.getJavaRequirement(targetId);
-  });
+  handleTask('minecraft:download-version', installation.downloadVersion);
+  handle('minecraft:list-loaders', installation.listLoaders);
+  handleTask('minecraft:list-fabric-api-versions', installation.listFabricApiVersions);
+  handleTask('minecraft:install-fabric-api', installation.installFabricApi);
+  handleTask('minecraft:install-loader', installation.installLoader);
 
-  handleTask('minecraft:detect-java', async (scope, _event, options = {}) => {
-    const { services } = await applyDownloadSettings(scope);
-    return services.javaRuntime.detect(options);
-  });
+  handle('minecraft:cancel-download', installation.cancelDownload);
+  handle('minecraft:verify-version', installation.verifyVersion);
+  handleTask('minecraft:repair-version', installation.repairVersion);
+  handle('minecraft:delete-version', installation.deleteVersion);
 
-  handleTask('minecraft:download-java', (scope, event, majorVersion, options = {}) => (
-    runDownloadTask(scope, event, 'java-runtime', async (signal, report, task) => {
-      const { settings, services } = await applyDownloadSettings(scope, task);
-      const runtime = services.javaRuntime;
-      runtime.segmentConcurrency = Math.min(12, Math.max(4, Math.floor(settings.downloadConcurrency / 2)));
-      const javaPath = await runtime.ensureInstalled(majorVersion, report, signal);
-      return { javaPath, majorVersion };
-    }, options)
-  ));
-
-  handle('minecraft:cancel-java-download', async (_scope, event) => {
-    const task = [...activeDownloads.values()].find((entry) => entry.senderId === event.sender.id
-      && entry.kind === 'java-runtime');
-    const controller = task?.controller;
-    if (!controller || controller.signal.aborted) return { cancelled: 0 };
-    controller.abort();
-    return { cancelled: 1 };
-  });
-
-  handleTask('minecraft:inspect-modpack', (scope, event, filePath, options = {}) => (
-    runDownloadTask(scope, event, 'inspect-modpack', async (signal, _report, task) => {
-      const { services } = await applyDownloadSettings(scope, task);
-      return services.modpackManager.inspect(filePath, { signal });
-    }, options)
-  ));
-
-  handleTask('minecraft:choose-modpack', async (scope, event, options = {}) => {
-    if (!dialog) throw createTaskError('FILE_DIALOG_UNAVAILABLE', '文件选择服务不可用', { retryable: false });
-    const selection = await dialog.showOpenDialog(BrowserWindow?.fromWebContents?.(event.sender), {
-      title: '选择整合包文件', properties: ['openFile'],
-      filters: [{ name: 'Minecraft 整合包', extensions: ['mrpack', 'zip'] }]
-    });
-    if (selection.canceled || !selection.filePaths?.length) return { canceled: true };
-    const filePath = selection.filePaths[0];
-    if (!/\.(?:mrpack|zip)$/i.test(filePath)) {
-      throw createTaskError('MODPACK_ARCHIVE_INVALID', '请选择 .mrpack 或 .zip 整合包', { retryable: false });
-    }
-    const { services } = await applyDownloadSettings(scope);
-    const info = await services.modpackManager.inspect(filePath, { signal: options.signal });
-    return { canceled: false, filePath, info };
-  });
-
-  handleTask('minecraft:get-modpack-recovery', async (scope, event) => {
-    const { services, binding } = await applyDownloadSettings(scope);
-    const result = await services.modpackManager.claimRecoverySession(event.sender.id);
-    return recoveryOutcome(event.sender, result, binding);
-  });
-
-  handleTask('minecraft:install-modpack', (scope, event, filePath, options = {}) => (
-    runDownloadTask(scope, event, 'modpack', async (signal, report, task) => {
-      const { services, binding } = await applyDownloadSettings(scope, task);
-      const manager = services.modpackManager;
-      await manager.discardOwnerSessions?.(event.sender.id);
-      const result = await manager.install(filePath, report, {
-        signal, installOptionalFiles: options.installOptionalFiles === true, ownerId: event.sender.id
-      });
-      return recoveryOutcome(event.sender, result, binding);
-    }, options)
-  ));
-
-  handleTask('minecraft:resume-modpack', (scope, event, sessionId, options = {}) => (
-    runDownloadTask(scope, event, 'modpack', async (signal, report, task) => {
-      const { services, binding } = await applyDownloadSettings(scope, task);
-      const result = await services.modpackManager.resume(sessionId, report, { signal, ownerId: event.sender.id });
-      return recoveryOutcome(event.sender, result, binding);
-    }, options)
-  ));
-
-  handleTask('minecraft:select-missing-modpack-file', (scope, event, sessionId, identity, options = {}) => (
-    runDownloadTask(scope, event, 'modpack-file', async (signal, _report, task) => {
-      const { services } = await applyDownloadSettings(scope, task);
-      const manager = services.modpackManager;
-      await manager.getRecoveryState(sessionId, { ownerId: event.sender.id });
-      if (!dialog) throw new Error('文件选择服务不可用');
-      const selection = await dialog.showOpenDialog(BrowserWindow?.fromWebContents?.(event.sender), {
-        title: '选择下载的整合包文件', properties: ['openFile'],
-        filters: [{ name: '整合包文件', extensions: ['jar', 'zip'] }, { name: '所有文件', extensions: ['*'] }]
-      });
-      if (signal.aborted) throw createTaskError('TASK_CANCELLED', '下载已取消');
-      if (selection.canceled || !selection.filePaths.length) return { canceled: true };
-      return manager.importMissingFile(sessionId, {
-        projectId: identity?.projectId, fileId: identity?.fileId, filePath: selection.filePaths[0]
-      }, { signal, ownerId: event.sender.id });
-    }, options)
-  ));
-
-  handleTask('minecraft:discard-modpack-session', async (scope, event, sessionId) => {
-    const { services, binding } = await bindDirectory(scope);
-    const result = await services.modpackManager.discardSession(sessionId, { ownerId: event.sender.id });
-    recoveryOutcome(event.sender, null, binding);
-    return result;
-  });
-
-  handleTask('minecraft:download-version', (scope, event, versionId, options = {}) => (
-    runDownloadTask(scope, event, 'vanilla', async (signal, report, task) => {
-      const { services } = await applyDownloadSettings(scope, task);
-      return services.downloader.installVersion(versionId, report, { signal });
-    }, options)
-  ));
-
-  handle('minecraft:list-loaders', async (scope, _event, request = {}) => {
-    const { services } = await applyDownloadSettings(scope);
-    return services.loaderManager.listLoaderVersions(
-      request.gameVersion,
-      request.loaderType,
-      { force: request.force === true }
-    );
-  });
-
-  let fabricApiCatalog;
-  handleTask('minecraft:list-fabric-api-versions', (_scope, _event, gameVersion, options = {}) => {
-    fabricApiCatalog ??= createFabricApiCatalog();
-    return fabricApiCatalog.listVersions(gameVersion, { force: options.force === true });
-  });
-
-  handleTask('minecraft:install-fabric-api', (scope, event, request = {}) => (
-    runDownloadTask(scope, event, 'fabric-api', async (signal, report, task) => {
-      const { settings, directory, services: selectedServices } = await applyDownloadSettings(scope, task);
-      assertExpectedDirectory(directory, request.expectedGameDirectory, '游戏目录已改变，请重新选择版本后安装');
-      if (gameProcesses.isBusy(directory)) {
-        throw createTaskError('GAME_RUNNING', '请先关闭当前目录中运行的游戏，再安装 Fabric API');
-      }
-      report({ phase: 'preparing', message: '正在核对已安装 Fabric 和游戏版本…' });
-      const { profiles } = await selectedServices.versionManager.listLocalProfiles();
-      if (signal.aborted) throw createTaskError('TASK_CANCELLED', '下载已取消');
-      const byId = new Map(profiles.filter((profile) => !profile.isInstance).map((profile) => [profile.profileId, profile]));
-      const profile = byId.get(request.profileId);
-      if (!profile?.valid || !profile.complete || profile.loaderType !== 'fabric') {
-        throw createTaskError('FABRIC_API_INCOMPATIBLE', '请先选择完整安装的 Fabric 游戏版本，再添加 Fabric API');
-      }
-      const visited = new Set();
-      let base = profile;
-      while (base?.inheritsFrom && !visited.has(base.profileId)) {
-        visited.add(base.profileId);
-        base = byId.get(base.inheritsFrom);
-      }
-      if (!base?.valid || base.inheritsFrom || base.profileId !== request.gameVersion) {
-        throw createTaskError('FABRIC_API_INCOMPATIBLE', '所选 Minecraft 版本与已安装 Fabric 不匹配，请重新选择');
-      }
-      const instanceDirectory = await selectedServices.versionManager.resolveModDirectory(profile.profileId, settings.isolateProfiles);
-      if (signal.aborted) throw createTaskError('TASK_CANCELLED', '下载已取消');
-      const fabricApi = await selectedServices.fabricApiManager.installVersion({
-        gameVersion: base.profileId, versionId: request.fabricApiVersionId, instanceDirectory
-      }, (progress) => report({ ...progress, phase: progress.phase === 'complete' ? 'fabric-api-ready' : progress.phase }), { signal });
-      report({ phase: 'complete', message: 'Fabric API 安装完成', profileId: profile.profileId,
-        gameDirectory: directory, cancellable: false });
-      return { profileId: profile.profileId, fabricApi };
-    }, request)
-  ));
-
-  handleTask('minecraft:install-loader', (scope, event, request = {}) => (
-    runDownloadTask(scope, event, 'loader', async (signal, report, task) => {
-      const withFabricApi = request.fabricApiVersionId != null;
-      if (withFabricApi && request.loaderType !== 'fabric') {
-        throw createTaskError('FABRIC_API_INCOMPATIBLE', 'Fabric API 只能随 Fabric 加载器安装');
-      }
-      const { settings, directory, services: selectedServices } = await applyDownloadSettings(scope, task);
-      assertExpectedDirectory(directory, request.expectedGameDirectory, '游戏目录已改变，请重新选择版本后安装');
-      if (request.forceReinstall === true && gameProcesses.isBusy(directory)) {
-        throw createTaskError('GAME_RUNNING', '请先关闭当前目录中运行的游戏，再重新安装');
-      }
-      if (withFabricApi) {
-        if (gameProcesses.isBusy(directory)) {
-          throw createTaskError('GAME_RUNNING', '请先关闭当前目录中运行的游戏，再安装 Fabric API');
-        }
-        report({ phase: 'preparing', message: '正在核对 Fabric API 版本兼容性…' });
-        await selectedServices.fabricApiManager.resolveVersion(request.gameVersion, request.fabricApiVersionId, { signal });
-        if (signal.aborted) throw createTaskError('TASK_CANCELLED', '下载已取消');
-      }
-      const result = await selectedServices.loaderInstaller.installLoader(request, (progress) => report({
-        ...progress, phase: withFabricApi && progress.phase === 'complete' ? 'loader-ready' : progress.phase
-      }), { signal });
-      if (!withFabricApi) return result;
-      if (signal.aborted) throw createTaskError('TASK_CANCELLED', '下载已取消');
-      const { profileGameDirectory } = require('./launch-target');
-      const instanceDirectory = settings.isolateProfiles !== false
-        ? profileGameDirectory(directory, result.profileId) : directory;
-      const fabricApi = await selectedServices.fabricApiManager.installVersion({
-        gameVersion: request.gameVersion, versionId: request.fabricApiVersionId, instanceDirectory
-      }, report, { signal });
-      report({ phase: 'complete', message: 'Fabric 和 Fabric API 安装完成',
-        profileId: result.profileId, gameDirectory: directory });
-      return { ...result, fabricApi };
-    }, request)
-  ));
-
-  handle('minecraft:cancel-download', async (_scope, event, options = {}) => {
-    let cancelled = 0;
-    let committing = false;
-    for (const task of activeDownloads.values()) {
-      if (task.senderId === event.sender.id && task.kind !== 'java-runtime'
-          && (!options.taskId || task.taskId === options.taskId)
-          && !task.controller.signal.aborted) {
-        if (!task.cancellable) { committing = true; continue; }
-        task.controller.abort();
-        cancelled += 1;
-      }
-    }
-    return committing ? { cancelled, committing: true } : { cancelled };
-  });
-
-  handle('minecraft:verify-version', async (scope, event, versionId) => {
-    if (taskGroupBusy('installation')) {
-      throw new Error('请先等待下载完成或取消下载，再检测游戏文件');
-    }
-    const { services } = await applyDownloadSettings(scope);
-    return services.downloader.verifyVersion(versionId, (progress) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('minecraft:verify-progress', progress);
-      }
-    });
-  });
-
-  handleTask('minecraft:repair-version', (scope, event, targetId, options = {}) => (
-    runDownloadTask(scope, event, 'repair-version', async (signal, report, task) => {
-      const { directory, services } = await applyDownloadSettings(scope, task);
-      const downloader = services.downloader;
-      assertExpectedDirectory(directory, options.expectedGameDirectory, '游戏目录已改变，请重新选择版本后修复');
-      if (gameProcesses.isBusy(directory)) throw new Error('请先关闭当前目录中运行的游戏，再补全游戏文件');
-      const { resolveLaunchTarget } = require('./launch-target');
-      const instance = await resolveLaunchTarget(directory, String(targetId ?? ''));
-      return downloader.repairVersion(instance?.profileId ?? targetId, report, { signal });
-    }, options)
-  ));
-
-  handle('minecraft:delete-version', (scope, _event, profileId, options = {}) => (
-    withFileMutation('请先等待当前安装或删除完成，再删除游戏版本', async () => {
-      const { directory, services } = await bindDirectory(scope);
-      assertExpectedDirectory(directory, options.expectedGameDirectory, '游戏目录已改变，请重新选择版本后删除');
-      if (gameProcesses.isBusy(directory)) throw new Error('请先关闭当前目录中运行的游戏，再删除游戏版本');
-      return services.versionManager.deleteProfile(profileId);
-    })
-  ));
-
-  handleTask('minecraft:launch-version', async (scope, event, profileId) => {
-    if (taskGroupBusy('installation')) {
-      throw new Error('请先等待下载完成或取消下载，再启动游戏');
-    }
-    const settingsStore = getSettingsStore();
-    const settings = settingsStore
-      ? await settingsStore.getState()
-      : { gameDirectoryMode: 'local', memoryMb: 4096 };
-    const { directory: launchDirectory, services: launchServices } = await bindDirectory(scope, settings);
-    if (taskGroupBusy('installation')) throw new Error('请先等待安装、删除或 Mod 修改完成，再启动游戏');
-    const requestedTargetId = String(profileId ?? '');
-    const directoryGames = gameProcesses.forDirectory(launchDirectory);
-    const preparingKey = `preparing:${requestedTargetId}`;
-    if ([directoryGames.get(requestedTargetId), directoryGames.get(preparingKey)]
-      .some((game) => game && game.exitCode == null)) {
-      throw new Error(`${requestedTargetId} 已经在运行中或正在准备启动`);
-    }
-    const reservation = { exitCode: null, preparing: true };
-    directoryGames.set(preparingKey, reservation);
-    const sendStatus = (status) => {
-      const statusWithDirectory = { ...status, gameDirectory: launchDirectory };
-      const senderDestroyed = event.sender.isDestroyed();
-      if (!senderDestroyed) event.sender.send('minecraft:launch-status', statusWithDirectory);
-
-      const launcherWindow = senderDestroyed ? undefined : BrowserWindow?.fromWebContents?.(event.sender);
-      const gameKey = `${launchDirectory}\u0000${status.targetId ?? status.profileId ?? requestedTargetId}`;
-      if (status.phase === 'running') {
-        const wasHidden = hiddenGameKeys.size > 0;
-        hiddenGameKeys.add(gameKey);
-        if (!wasHidden && launcherWindow && !launcherWindow.isDestroyed?.()) launcherWindow.hide?.();
-      } else if (status.phase === 'exited' || status.phase === 'failed') {
-        const wasRunning = hiddenGameKeys.delete(gameKey);
-        if (wasRunning && hiddenGameKeys.size === 0 && launcherWindow && !launcherWindow.isDestroyed?.()) {
-          if (launcherWindow.isMinimized?.()) launcherWindow.restore?.();
-          launcherWindow.show?.();
-        }
-      }
-    };
-    try {
-      sendStatus({ phase: 'preparing', profileId: requestedTargetId, targetId: requestedTargetId });
-      const accountStore = getAccountStore();
-      let currentAccount = accountStore ? await accountStore.getCurrentAccount() : undefined;
-      if (currentAccount?.type === 'microsoft') {
-        const auth = getMicrosoftAuth();
-        if (!auth) throw new Error('Microsoft 登录服务不可用，请重新登录');
-        try {
-          currentAccount = await auth.ensureAccount(currentAccount);
-        } catch (error) {
-          if (error.code !== 'MICROSOFT_AUTH_EXPIRED') throw error;
-          await accountStore.signOut(currentAccount.id);
-          throw createTaskError('MICROSOFT_AUTH_EXPIRED', 'Microsoft 登录已过期，已自动退出，请重新登录');
-        }
-      }
-      if (currentAccount?.type === 'yggdrasil') {
-        const yggdrasilAuth = getYggdrasilAuth();
-        if (yggdrasilAuth) {
-          try {
-            currentAccount = await yggdrasilAuth.ensureAccount(currentAccount);
-          } catch (error) {
-            if (error.code !== 'YGGDRASIL_AUTH_EXPIRED') throw error;
-            await accountStore.signOut(currentAccount.id);
-            throw createTaskError('YGGDRASIL_AUTH_EXPIRED', 'LittleSkin 登录已过期，已退出当前账户并清除登录凭据，请重新登录');
-          }
-        }
-      }
-      if (taskGroupBusy('installation')) throw new Error('请先等待下载完成或取消下载，再启动游戏');
-      const { resolveLaunchTarget, profileGameDirectory } = require('./launch-target');
-      const instance = await resolveLaunchTarget(launchDirectory, requestedTargetId);
-      const authlibInjectorPath = currentAccount?.type === 'yggdrasil'
-        ? await launchServices.authlibInjector.ensureInstalled((progress) => sendStatus({
-            phase: 'authlib-injector',
-            profileId: instance?.profileId ?? requestedTargetId,
-            targetId: requestedTargetId,
-            ...progress
-          }))
-        : undefined;
-      return await launchServices.launcher.launch({
-        profileId: instance?.profileId ?? requestedTargetId,
-        targetId: requestedTargetId,
-        instanceDirectory: instance?.instanceDirectory ?? (settings.isolateProfiles !== false
-          ? profileGameDirectory(launchDirectory, requestedTargetId) : undefined),
-        account: currentAccount,
-        memoryMb: settings.memoryMb,
-        javaPath: settings.javaPath,
-        javaRuntimes: settings.javaRuntimes ?? [],
-        authlibInjector: authlibInjectorPath
-          ? { path: authlibInjectorPath, server: 'littleskin.cn' }
-          : undefined
-      }, sendStatus);
-    } catch (error) {
-      sendStatus({
-        phase: 'failed',
-        profileId: String(profileId ?? ''),
-        targetId: String(profileId ?? ''),
-        message: error.message
-      });
-      throw error;
-    } finally {
-      if (directoryGames.get(preparingKey) === reservation) directoryGames.delete(preparingKey);
-    }
-  });
-
-  async function resolveModDirectory(selection, targetId) {
-    return selection.services.versionManager.resolveModDirectory(targetId, selection.settings.isolateProfiles);
-  }
-
-  async function mutateMods(selection, targetId, mutate) {
-    const busyMessage = '请先关闭游戏并等待安装完成，再修改 Mod';
-    if (gameProcesses.isBusy(selection.directory)) throw new Error(busyMessage);
-    return withFileMutation(busyMessage, async () => {
-      const directory = await resolveModDirectory(selection, targetId);
-      return mutate(selection.services.modManager, directory);
-    });
-  }
-
-  handle('minecraft:list-mods', async (scope, _event, targetId) => {
-    const selection = await bindDirectory(scope);
-    return selection.services.modManager.list(await resolveModDirectory(selection, targetId));
-  });
-  handle('minecraft:set-mod-enabled', async (scope, _event, targetId, name, enabled) => {
-    const selection = await bindDirectory(scope);
-    return mutateMods(selection, targetId, (manager, directory) => manager.setEnabled(directory, name, enabled));
-  });
-  handle('minecraft:import-mod-file', async (scope, _event, targetId, filePath) => {
-    if (typeof filePath !== 'string' || !path.isAbsolute(filePath) || !/\.jar$/i.test(filePath)) {
-      throw new Error('请拖入有效的 .jar Mod 文件');
-    }
-    const selection = await bindDirectory(scope);
-    return mutateMods(selection, targetId, (manager, directory) => manager.importFile(directory, filePath));
-  });
-  handle('minecraft:import-mod', async (scope, event, targetId) => {
-    if (!dialog) throw new Error('文件选择服务不可用');
-    const selection = await bindDirectory(scope);
-    const pick = await dialog.showOpenDialog(BrowserWindow?.fromWebContents(event.sender), {
-      title: '导入当前实例的 Mod', properties: ['openFile'], filters: [{ name: 'Java Mod', extensions: ['jar'] }]
-    });
-    if (pick.canceled || !pick.filePaths.length) return { canceled: true };
-    if (selection.binding !== currentBinding) {
-      throw createTaskError('GAME_DIRECTORY_CHANGED', '游戏目录已改变，请重新选择实例后导入');
-    }
-    const mods = await mutateMods(selection, targetId, (manager, directory) => manager.importFile(directory, pick.filePaths[0]));
-    return { canceled: false, mods };
-  });
-
-  handle('minecraft:open-directory', async (scope, _event, targetId) => {
-    const selection = await bindDirectory(scope);
-    const directory = targetId ? await resolveModDirectory(selection, targetId) : selection.directory;
-    await fs.mkdir(directory, { recursive: true });
-    const error = await shell.openPath(directory);
-    if (error) throw new Error(error);
-    return directory;
-  });
+  handleTask('minecraft:launch-version', instance.launchVersion);
+  handle('minecraft:list-mods', instance.listMods);
+  handle('minecraft:set-mod-enabled', instance.setModEnabled);
+  handle('minecraft:import-mod-file', instance.importModFile);
+  handle('minecraft:import-mod', instance.importMod);
+  handle('minecraft:open-directory', instance.openDirectory);
 }
 
 module.exports = {
