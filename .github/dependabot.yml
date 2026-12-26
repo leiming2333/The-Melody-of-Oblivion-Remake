@@ -18,6 +18,13 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps"
+    # Electron is pinned by scripts/toolchain.cjs and validated by the native
+    # package smoke across every release target, so a major bump needs its own
+    # deliberate upgrade instead of riding along in the grouped dependency PR.
+    ignore:
+      - dependency-name: "electron"
+        update-types:
+          - version-update:semver-major
     groups:
       npm-dependencies:
         patterns:
