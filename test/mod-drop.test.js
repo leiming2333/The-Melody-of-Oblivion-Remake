@@ -5,13 +5,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function fixture(importModFile = async () => {}) {
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
+  // 拖入导入已移到 modules/mod-import-ui.js，这里加载真实模块而不是 renderer.js 的文本切片。
+  const moduleSource = fs.readFileSync(path.join(__dirname, '../src/renderer/modules/mod-import-ui.js'), 'utf8');
   let drop;
   const messages = [], packs = [];
   const context = {
-    document: { addEventListener: (_event, callback) => { drop = callback; },
+    document: { addEventListener: (event, callback) => { if (event === 'drop') drop = callback; },
       querySelector: () => ({ hidden: true }) },
-    modpackDropOverlay: {}, modpackDragDepth: 1,
+    modpackDropOverlay: {},
     filesApi: { getPath: file => file.path }, minecraft: { importModFile },
     versionSelect: { value: 'instance-selected' },
     versionDownloadActive: false, versionDeleteActive: false, modpackInstallActive: false, launchRequestActive: false,
@@ -19,9 +20,17 @@ function fixture(importModFile = async () => {}) {
     showToast: message => messages.push(message), readableError: error => error.message,
     installDroppedModpack: async file => packs.push(file)
   };
+  // 模块通过 state 的读写器共享 renderer.js 的同一份状态；这里用 getter 映射到测试可改的字段。
+  context.state = {
+    modImportActive: false,
+    get versionDownloadActive() { return context.versionDownloadActive; },
+    get versionDeleteActive() { return context.versionDeleteActive; },
+    get launchRequestActive() { return context.launchRequestActive; },
+    get javaFixActive() { return context.javaFixActive; }
+  };
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('let modImportActive = false;'),
-    source.indexOf("launchButton.addEventListener('click'")), context);
+  vm.runInContext(moduleSource, context);
+  vm.runInContext('globalThis.launcherUiModules.createModImportUi(globalThis)', context);
   return { context, messages, packs, drop: paths => drop({ preventDefault() {}, dataTransfer: { files: paths.map(path => ({ path })) } }) };
 }
 

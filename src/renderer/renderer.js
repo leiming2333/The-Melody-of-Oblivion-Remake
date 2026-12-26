@@ -172,6 +172,7 @@ let downloadCancellable = true;
 let javaDownloadTaskId = '';
 let activeDownloadLabel = '';
 let lastDownloadProgress = null;
+let modImportActive = false;
 let loaderVersions = [];
 let loaderCatalogLoading = false;
 let loaderLoadToken = 0;
@@ -269,16 +270,10 @@ const loaderNames = Object.freeze({
   custom: '自定义'
 });
 
-const versionTypeNames = Object.freeze({
-  release: '正式版',
-  snapshot: '快照',
-  old_beta: '早期测试版',
-  old_alpha: '早期版本'
-});
-
-function versionTypeName(type) {
-  return versionTypeNames[type] ?? '其他版本';
-}
+// 版本目录的离线预览数据与版本类型文案已拆到 modules/version-preview-data.js；
+// 这里按页面加载顺序取同一份纯函数，注入给版本管理界面。
+const { versionTypeName, fallbackVersionResult, fallbackLocalVersionResult, fallbackLoaderResult } =
+  window.launcherUiModules;
 
 const skinModelNames = Object.freeze({
   steve: '史蒂夫',
@@ -294,38 +289,53 @@ const defaultSkinUrls = Object.freeze({
 const selectedGameStorageKey = 'melody.selected-game-target';
 const JAVA_CHECK_SKIP_KEY = 'melody.java-check-skip';
 
-function normalizedOnlineSkinUrl(value) {
-  try {
-    const parsed = new URL(String(value ?? ''));
-    const hostname = parsed.hostname.toLowerCase();
-    const isMinecraftTexture = hostname === 'textures.minecraft.net'
-      && /^\/texture\/[a-f0-9]+$/i.test(parsed.pathname);
-    const isLittleSkinTexture = hostname === 'littleskin.cn'
-      || hostname.endsWith('.littleskin.cn');
-    if (!isMinecraftTexture && !isLittleSkinTexture) return undefined;
-    if (!['http:', 'https:'].includes(parsed.protocol)) return undefined;
-    parsed.protocol = 'https:';
-    parsed.hash = '';
-    return parsed.toString();
-  } catch {
-    return undefined;
-  }
-}
+// —— 账户界面模块装配（modules/account-panel.js）——
+// accountState 通过 state 的读写器与模块共享同一份，避免解构出状态副本；页面元素与账户
+// 皮肤数据表按引用注入，模块负责账户名片、账户操作与离线账户，本文件只保留接线。
+const accountPanel = window.launcherUiModules.createAccountPanel({
+  state: {
+    get accountState() { return accountState; },
+    set accountState(value) { accountState = value; }
+  },
+  accountsApi, defaultSkinUrls, skinModelNames, loadAccountState, refreshMicrosoftConfiguration,
+  importAccountUi: () => import('./modules/account-ui.mjs'),
+  showToast, showProblem, readableError,
+  playerAvatar, accountName, accountType, accountDialog, accountList, accountEmpty,
+  offlineNameInput, offlineSkinModelInputs, addOfflineButton, accountFormHint,
+  microsoftDeviceCode, microsoftCopyCodeButton, microsoftLoginButton
+});
+const { updateAccountCard, renderAccountList, refreshCurrentOnlineSkin, openAccountManagement,
+  copyMicrosoftDeviceCode } = accountPanel;
 
-function skinUrlForAccount(account) {
-  if (account?.type === 'offline') {
-    return defaultSkinUrls[account.skinModel] ?? defaultSkinUrls.steve;
-  }
-  return normalizedOnlineSkinUrl(account?.skinUrl)
-    ?? defaultSkinUrls[account?.skinModel] ?? defaultSkinUrls.steve;
-}
-
-function applySkinAvatar(element, account) {
-  const skinUrl = skinUrlForAccount(account);
-  element.style.backgroundImage = skinUrl ? `url("${skinUrl}"), url("${skinUrl}")` : '';
-  element.classList.toggle('has-player-skin', Boolean(skinUrl));
-  element.classList.toggle('is-alex', account?.skinModel === 'alex');
-}
+// —— 设置与 Java 模块装配（modules/settings-panel.js）——
+// 设置快照与 Java 选择仍保存在本文件的 let 绑定里，模块通过 state 的读写器写回同一份；
+// 就绪预检 refreshJavaReadiness 与手动选择路径 chooseJavaPath 留在页面层，按回调注入。
+const settingsPanel = window.launcherUiModules.createSettingsPanel({
+  state: {
+    get launcherSettings() { return launcherSettings; },
+    set launcherSettings(value) { launcherSettings = value; },
+    get selectedJavaPath() { return selectedJavaPath; },
+    set selectedJavaPath(value) { selectedJavaPath = value; },
+    get selectedJavaMajorVersion() { return selectedJavaMajorVersion; },
+    set selectedJavaMajorVersion(value) { selectedJavaMajorVersion = value; },
+    get savedJavaRuntimes() { return savedJavaRuntimes; },
+    set savedJavaRuntimes(value) { savedJavaRuntimes = value; },
+    get autoJavaDetection() { return autoJavaDetection; },
+    set autoJavaDetection(value) { autoJavaDetection = value; },
+    get autoJavaDetectionPromise() { return autoJavaDetectionPromise; },
+    set autoJavaDetectionPromise(value) { autoJavaDetectionPromise = value; },
+    get javaEnvironmentKnown() { return javaEnvironmentKnown; },
+    set javaEnvironmentKnown(value) { javaEnvironmentKnown = value; }
+  },
+  settingsApi, minecraft, showToast, showProblem, refreshJavaReadiness, chooseJavaPath,
+  JAVA_CHECK_SKIP_KEY, localGameDirectoryHint, document,
+  microsoftClientIdInput, wallpaperSelect, isolateProfilesCheck, gameDirectoryModeSelect,
+  gameDirectoryHint, downloadSourceSelect, downloadConcurrencySelect, memoryRange, memoryValue,
+  autoUpdateCheck, launcherUpdatePolicySelect, sourceHint, javaSelect, javaBrowseButton,
+  javaRedetectButton, javaDownloadPanel, javaDownloadButton, wallpaperSlides, launcherApp
+});
+const { renderJavaPathSetting, rememberJavaPath, applyAutoJavaDetection, refreshAutoJavaDetection,
+  setJavaDownloadPanelOpen, selectWallpaper } = settingsPanel;
 
 function rememberSelectedGame(targetId) {
   try {
@@ -342,26 +352,6 @@ function rememberedSelectedGame() {
   }
 }
 
-function setAccountHint(message, isError = false) {
-  accountFormHint.textContent = message;
-  accountFormHint.classList.toggle('is-error', isError);
-}
-
-function updateAccountCard() {
-  if (accountState.current) {
-    accountName.textContent = accountState.current.name;
-    accountType.textContent = accountState.current.type === 'microsoft'
-      ? 'Microsoft'
-      : accountState.current.type === 'yggdrasil'
-        ? 'LittleSkin 外置登录'
-        : '离线账户';
-  } else {
-    accountName.textContent = '未添加账户';
-    accountType.textContent = '游戏账户';
-  }
-  applySkinAvatar(playerAvatar, accountState.current);
-}
-
 function renderProgressBar(element, completed, total, complete = false) {
   element.max = 100;
   if (complete) {
@@ -375,106 +365,6 @@ function renderProgressBar(element, completed, total, complete = false) {
   const percent = Math.max(0, Math.min(99, Math.floor(completed / total * 100)));
   element.value = percent;
   return percent;
-}
-
-async function refreshCurrentOnlineSkin() {
-  if (!['microsoft', 'yggdrasil'].includes(accountState.current?.type)
-    || !accountsApi?.refreshSkin) return;
-  try {
-    accountState = await accountsApi.refreshSkin(accountState.current.id);
-    updateAccountCard();
-    renderAccountList();
-  } catch (error) {
-    showProblem(error);
-  }
-}
-
-async function selectAccount(accountId) {
-  try {
-    if (accountsApi) {
-      accountState = await accountsApi.select(accountId);
-    } else {
-      accountState.currentId = accountId;
-      accountState.current = accountState.accounts.find((account) => account.id === accountId) ?? null;
-    }
-    updateAccountCard();
-    renderAccountList();
-    void refreshCurrentOnlineSkin();
-    showToast(`已切换账户：${accountState.current?.name ?? '未选择'}`);
-  } catch (error) {
-    showProblem(error);
-  }
-}
-
-async function removeAccount(accountId) {
-  try {
-    if (accountsApi) {
-      accountState = await accountsApi.remove(accountId);
-    } else {
-      accountState.accounts = accountState.accounts.filter((account) => account.id !== accountId);
-      accountState.currentId = accountState.accounts[0]?.id ?? null;
-      accountState.current = accountState.accounts[0] ?? null;
-    }
-    updateAccountCard();
-    renderAccountList();
-    void refreshCurrentOnlineSkin();
-  } catch (error) {
-    showProblem(error);
-  }
-}
-
-async function signOutAccount(accountId) {
-  try {
-    if (!accountsApi?.signOut) {
-      showToast('当前版本不支持安全退出登录', true);
-      return;
-    }
-    accountState = await accountsApi.signOut(accountId);
-    updateAccountCard();
-    renderAccountList();
-    showToast('已退出登录，登录凭据与缓存已清除');
-  } catch (error) {
-    showProblem(error, '退出登录失败');
-  }
-}
-
-async function setAccountSkinModel(accountId, skinModel) {
-  try {
-    if (accountsApi?.setSkinModel) {
-      accountState = await accountsApi.setSkinModel(accountId, skinModel);
-    } else {
-      accountState.accounts = accountState.accounts.map((account) => (
-        account.id === accountId ? { ...account, skinModel } : account
-      ));
-      accountState.current = accountState.accounts
-        .find((account) => account.id === accountState.currentId) ?? null;
-    }
-    updateAccountCard();
-    renderAccountList();
-    showToast(`默认皮肤已切换为${skinModelNames[skinModel]}`);
-  } catch (error) {
-    showProblem(error);
-  }
-}
-
-let accountUiModule;
-async function renderAccountList() {
-  if (!accountDialog.open) return;
-  try {
-    accountUiModule ??= import('./modules/account-ui.mjs').catch((error) => {
-      accountUiModule = undefined;
-      throw error;
-    });
-    const { renderAccountList } = await accountUiModule;
-    renderAccountList({ state: {
-      get accountState() { return accountState; },
-      set accountState(value) { accountState = value; }
-    }, accountList, accountEmpty, skinUrlForAccount, applySkinAvatar, accountsApi,
-      updateAccountCard, showToast, readableError, selectAccount, skinModelNames,
-      setAccountSkinModel, removeAccount, signOutAccount });
-  } catch (error) {
-    showToast('账户界面加载失败：' + readableError(error), true);
-  }
 }
 
 async function loadAccountState({ strict = false } = {}) {
@@ -496,76 +386,9 @@ async function loadAccountState({ strict = false } = {}) {
   }
 }
 
+// 设置表单回填在 modules/settings-panel.js；保留同名入口以维持既有接线与测试锚点。
 function applySettingsToForm() {
-  microsoftClientIdInput.value = launcherSettings.microsoftClientId ?? '';
-  wallpaperSelect.value = String(launcherSettings.wallpaperIndex ?? 3);
-  selectWallpaper(Number(wallpaperSelect.value));
-  selectedJavaPath = launcherSettings.javaPath ?? '';
-  savedJavaRuntimes = (launcherSettings.javaRuntimes ?? []).map((entry) => ({ ...entry }));
-  selectedJavaMajorVersion = savedJavaRuntimes.find((entry) => entry.path === selectedJavaPath)?.majorVersion;
-  if (selectedJavaPath) rememberJavaPath(selectedJavaPath, selectedJavaMajorVersion);
-  for (const entry of autoJavaDetection?.runtimes ?? []) rememberJavaPath(entry.path, entry.majorVersion);
-  if (autoJavaDetection?.path) rememberJavaPath(autoJavaDetection.path, autoJavaDetection.majorVersion);
-  renderJavaPathSetting();
-  isolateProfilesCheck.checked = launcherSettings.isolateProfiles !== false;
-  gameDirectoryModeSelect.value = launcherSettings.gameDirectoryMode ?? 'local';
-  gameDirectoryHint.textContent = gameDirectoryModeSelect.value === 'local'
-    ? localGameDirectoryHint
-    : '使用操作系统的 Minecraft 默认游戏目录。';
-  downloadSourceSelect.value = launcherSettings.downloadSource;
-  downloadConcurrencySelect.value = String(launcherSettings.downloadConcurrency);
-  memoryRange.value = String(launcherSettings.memoryMb);
-  memoryValue.value = `${launcherSettings.memoryMb} MB`;
-  autoUpdateCheck.checked = launcherSettings.autoUpdate;
-  const policyOptions = ['auto', 'notify', 'off'];
-  launcherUpdatePolicySelect.value = policyOptions.includes(launcherSettings.launcherUpdatePolicy)
-    ? launcherSettings.launcherUpdatePolicy
-    : 'auto';
-  sourceHint.textContent = `${launcherSettings.downloadConcurrency} 路并发下载`;
-  refreshJavaReadiness();
-}
-
-function javaOptionLabel(majorVersion, javaPath, suffix = '') {
-  const versionLabel = Number.isInteger(majorVersion) ? `Java ${majorVersion} · ` : '';
-  return `${versionLabel}${javaPath}${suffix}`;
-}
-
-function renderJavaPathSetting() {
-  const hasCustomPath = Boolean(selectedJavaPath);
-  javaBrowseButton.textContent = hasCustomPath ? '更换' : '选择';
-  javaSelect.replaceChildren(new Option('按游戏版本自动选择 Java', 'auto'));
-  for (const entry of savedJavaRuntimes) {
-    javaSelect.add(new Option(javaOptionLabel(entry.majorVersion, entry.path), entry.path));
-  }
-  javaSelect.add(new Option('添加 Java 路径…', 'custom'));
-  javaSelect.value = hasCustomPath ? selectedJavaPath : 'auto';
-  javaSelect.title = hasCustomPath
-    ? selectedJavaPath
-    : autoJavaDetection?.path ?? '';
-}
-
-function rememberJavaPath(javaPath, majorVersion) {
-  if (!javaPath) return;
-  const entry = savedJavaRuntimes.find((runtime) => runtime.path === javaPath);
-  if (entry) {
-    if (Number.isInteger(majorVersion)) entry.majorVersion = majorVersion;
-  } else {
-    savedJavaRuntimes.push({ path: javaPath, ...(Number.isInteger(majorVersion) ? { majorVersion } : {}) });
-  }
-}
-
-function applyAutoJavaDetection(result) {
-  if (!result?.available || !result.path) {
-    autoJavaDetection = null;
-    return false;
-  }
-  autoJavaDetection = { path: result.path, majorVersion: result.majorVersion, runtimes: result.runtimes ?? [] };
-  for (const entry of autoJavaDetection.runtimes) rememberJavaPath(entry.path, entry.majorVersion);
-  rememberJavaPath(result.path, result.majorVersion);
-  renderJavaPathSetting();
-  javaEnvironmentKnown = true;
-  refreshJavaReadiness();
-  return true;
+  return settingsPanel.applySettingsToForm();
 }
 
 // 首页 Java 就绪预检：结合所选版本的 Java 需求与已检测到的运行环境
@@ -599,29 +422,6 @@ function refreshJavaReadiness() {
     javaReadiness = { status: 'idle' };
   }
   updateLaunchButtonState();
-}
-
-// 系统级 Java 检测只发起一次，多处共享结果
-function detectSystemJava(force = false) {
-  if (force) autoJavaDetectionPromise = null;
-  if (!autoJavaDetectionPromise) {
-    autoJavaDetectionPromise = (minecraft?.detectJava
-      ? minecraft.detectJava({ force })
-      : settingsApi.detectJava({ force }))
-      .catch(() => null)
-      .finally(() => { javaEnvironmentKnown = true; });
-  }
-  return autoJavaDetectionPromise;
-}
-
-// 自动模式下后台检测一次，让设置页直接显示实际使用的 Java 路径
-async function refreshAutoJavaDetection() {
-  if (!settingsApi?.detectJava) return null;
-  const result = await detectSystemJava();
-  if (result?.available && result.path) {
-    applyAutoJavaDetection(result);
-  }
-  return result;
 }
 
 async function chooseJavaPath() {
@@ -672,49 +472,9 @@ async function loadLauncherSettings({ strict = false, detectJava = true } = {}) 
   }
 }
 
+// 离线账户的校验与保存在 modules/account-panel.js；这里保留同名入口供离线表单接线。
 async function addOfflineAccount() {
-  const playerName = offlineNameInput.value.trim();
-  const skinModel = offlineSkinModelInputs.find((input) => input.checked)?.value ?? 'steve';
-  if (!/^[A-Za-z0-9_]{3,16}$/.test(playerName)) {
-    setAccountHint('用户名需为 3–16 位英文字母、数字或下划线。', true);
-    return;
-  }
-
-  addOfflineButton.disabled = true;
-  setAccountHint('正在保存离线账户…');
-  try {
-    if (accountsApi) {
-      accountState = await accountsApi.addOffline(playerName, skinModel);
-    } else {
-      const account = {
-        id: `offline:preview-${playerName.toLowerCase()}`,
-        type: 'offline',
-        name: playerName,
-        uuid: '00000000-0000-3000-8000-000000000000',
-        skinModel
-      };
-      accountState.accounts = [
-        ...accountState.accounts.filter((item) => item.name.toLowerCase() !== playerName.toLowerCase()),
-        account
-      ];
-      accountState.currentId = account.id;
-      accountState.current = account;
-    }
-    offlineNameInput.value = '';
-    setAccountHint('离线账户已添加并设为当前账户。');
-    updateAccountCard();
-    renderAccountList();
-    showToast(`当前账户：${accountState.current.name}`);
-  } catch (error) {
-    setAccountHint(readableError(error), true);
-  } finally {
-    addOfflineButton.disabled = false;
-  }
-}
-
-function setJavaDownloadPanelOpen(open) {
-  javaDownloadPanel.hidden = !open;
-  javaDownloadButton.setAttribute('aria-expanded', String(open));
+  return accountPanel.addOfflineAccount();
 }
 
 async function prepareJavaDownloadSelection(requiredMajorVersion) {
@@ -892,23 +652,6 @@ function setMicrosoftLoginBusy(active) {
   microsoftLoginActive = active;
   microsoftLoginButton.disabled = active;
   microsoftCancelLoginButton.disabled = !active;
-}
-
-async function copyMicrosoftDeviceCode(code = microsoftDeviceCode.textContent, notify = true) {
-  const normalizedCode = String(code ?? '').trim();
-  if (!/^[A-Z0-9-]{6,24}$/i.test(normalizedCode)) return false;
-  try {
-    await accountsApi?.copyMicrosoftCode?.(normalizedCode);
-    microsoftCopyCodeButton.textContent = '已复制';
-    window.setTimeout(() => {
-      microsoftCopyCodeButton.textContent = '复制';
-    }, 1600);
-    if (notify) showToast('登录代码已复制');
-    return true;
-  } catch (error) {
-    if (notify) showToast(readableError(error));
-    return false;
-  }
 }
 
 async function beginMicrosoftLogin({ reauthenticating = false } = {}) {
@@ -1096,72 +839,6 @@ async function beginLittleSkinLogin() {
   } finally {
     setLittleSkinLoginBusy(false);
   }
-}
-
-function selectWallpaper(index) {
-
-  const selectedSlide = wallpaperSlides[index];
-  if (selectedSlide) {
-    const sceneUrl = new URL(selectedSlide.getAttribute('src'), document.baseURI).href;
-    launcherApp.style.setProperty('--launcher-dialog-scene', `url("${sceneUrl}")`);
-  }
-
-  wallpaperSlides.forEach((slide, slideIndex) => {
-    slide.classList.toggle('is-active', slideIndex === index);
-  });
-
-}
-
-function fallbackVersionResult() {
-  return {
-    source: { id: 'preview', label: '界面预览', latency: 0 },
-    versions: [
-      { id: '1.21.5', type: 'release', releaseTime: '2025-03-25T00:00:00Z', installed: true },
-      { id: '1.21.4', type: 'release', releaseTime: '2024-12-03T00:00:00Z', installed: false },
-      { id: '1.20.1', type: 'release', releaseTime: '2023-06-12T00:00:00Z', installed: true },
-      { id: '25w10a', type: 'snapshot', releaseTime: '2025-03-05T00:00:00Z', installed: false }
-    ]
-  };
-}
-
-function fallbackLocalVersionResult() {
-  return {
-    profiles: [
-      {
-        profileId: '1.21.5',
-        type: 'release',
-        loaderType: 'vanilla',
-        valid: true,
-        complete: true
-      },
-      {
-        profileId: 'fabric-loader-0.16.10-1.20.1',
-        type: 'release',
-        inheritsFrom: '1.20.1',
-        loaderType: 'fabric',
-        valid: true,
-        complete: true
-      }
-    ]
-  };
-}
-
-function fallbackLoaderResult(gameVersion, loaderType) {
-  const examples = {
-    fabric: ['0.16.10', '0.16.9'],
-    quilt: ['0.26.4'],
-    forge: gameVersion === '1.20.1' ? ['47.3.22', '47.3.12'] : ['52.0.28'],
-    neoforge: gameVersion === '1.20.1' ? [] : ['21.1.93', '21.1.90']
-  };
-  return {
-    gameVersion,
-    loaderType,
-    versions: (examples[loaderType] ?? [gameVersion]).map((version) => ({
-      version,
-      stable: true,
-      installed: false
-    }))
-  };
 }
 
 let downloadUiController;
@@ -1608,14 +1285,6 @@ document.querySelector('#closeButton').addEventListener('click', () => {
   windowControls?.close();
 });
 
-function openAccountManagement() {
-  if (!accountDialog.open) accountDialog.showModal();
-  void renderAccountList();
-  void loadAccountState();
-  void refreshMicrosoftConfiguration();
-  microsoftLoginButton.focus();
-}
-
 accountButton.addEventListener('click', openAccountManagement);
 document.querySelector('#microsoftUseOfflineButton').addEventListener('click', () => {
   offlineNameInput.scrollIntoView({ block: 'nearest' });
@@ -1778,54 +1447,6 @@ document.addEventListener('click', (event) => {
   void environment?.shell?.openExternal(link.href);
 });
 
-javaSelect.addEventListener('change', async () => {
-  if (javaSelect.value === 'auto') {
-    selectedJavaPath = '';
-    selectedJavaMajorVersion = undefined;
-    renderJavaPathSetting();
-    return;
-  }
-  if (javaSelect.value === 'custom') {
-    if (!await chooseJavaPath()) renderJavaPathSetting();
-    return;
-  }
-  selectedJavaPath = javaSelect.value;
-  selectedJavaMajorVersion = savedJavaRuntimes.find((entry) => entry.path === selectedJavaPath)?.majorVersion;
-  renderJavaPathSetting();
-});
-
-javaBrowseButton.addEventListener('click', () => {
-  void chooseJavaPath();
-});
-
-javaRedetectButton.addEventListener('click', async () => {
-  if (!settingsApi?.detectJava) return;
-  javaRedetectButton.disabled = true;
-  showToast('正在重新检测 Java…');
-  autoJavaDetectionPromise = null;
-  try {
-    const result = await detectSystemJava(true);
-    if (result?.available) {
-      window.localStorage.setItem(JAVA_CHECK_SKIP_KEY, '1');
-      selectedJavaPath = '';
-      selectedJavaMajorVersion = undefined;
-      applyAutoJavaDetection(result);
-      showToast(`已检测到 Java ${result.majorVersion}`);
-    } else {
-      autoJavaDetection = null;
-      renderJavaPathSetting();
-      javaEnvironmentKnown = true;
-      refreshJavaReadiness();
-      window.localStorage.removeItem(JAVA_CHECK_SKIP_KEY);
-      showToast('未检测到 Java，可手动选择路径或安装后重新检测');
-    }
-  } catch (error) {
-    showProblem(error);
-  } finally {
-    javaRedetectButton.disabled = false;
-  }
-});
-
 versionDialog.addEventListener('cancel', () => {
   if (versionDownloadActive) {
     // 不阻止关闭：下载在后台继续，可通过「切换版本」返回查看进度
@@ -1922,85 +1543,22 @@ if (minecraft?.onVerifyProgress) {
   });
 }
 
-function updateLaunchButtonState() {
-  const selectedProfile = versionSelect.value;
-  if (launchRequestActive || javaFixActive) return;
-  if (versionDeleteActive) {
-    launchButton.disabled = true;
-    launchButton.classList.remove('is-launching');
-    launchLabel.textContent = '正在删除版本';
-    launchHint.textContent = '等待系统回收站完成';
-    return;
-  }
-  if (selectedProfile && activeGameProfiles.has(gameProcessKey(selectedProfile))) {
-    launchButton.disabled = true;
-    launchButton.classList.remove('is-launching');
-    launchLabel.textContent = '游戏运行中';
-    launchHint.textContent = '等待游戏进程退出';
-    return;
-  }
-  launchButton.disabled = false;
-  launchButton.classList.remove('is-launching');
-  launchLabel.textContent = '启动游戏';
-  if (!selectedProfile) {
-    launchHint.textContent = '请先选择已安装版本';
-    return;
-  }
-  if (javaReadiness?.status === 'ready') {
-    launchHint.textContent = `Java ${javaReadiness.majorVersion} 已就绪`;
-  } else if (javaReadiness?.status === 'missing') {
-    launchHint.textContent = `缺少 Java ${javaReadiness.majorVersion} · 可一键下载并启动`;
-  } else if (javaReadiness?.status === 'absent') {
-    launchHint.textContent = '未检测到 Java · 可一键下载并启动';
-  } else {
-    launchHint.textContent = '准备进入方块世界';
-  }
-}
-
-if (minecraft?.onLaunchStatus) {
-  minecraft.onLaunchStatus((status) => {
-    const launchTargetId = status.targetId ?? status.profileId;
-    const processKey = gameProcessKey(launchTargetId, status.gameDirectory ?? currentGameDirectory);
-    if (status.phase === 'running') activeGameProfiles.add(processKey);
-    if (status.phase === 'exited') activeGameProfiles.delete(processKey);
-    if (status.gameDirectory && gameProcessKey('', status.gameDirectory) !== gameProcessKey('')) return;
-    if (status.phase === 'running') {
-      if (versionSelect.value === launchTargetId) {
-        gameStatus.textContent = `${launchTargetId} 正在运行`;
-        gameStatus.title = status.logPath ? `游戏日志：${status.logPath}` : '';
-        statusBadge.textContent = 'RUNNING';
-      }
-    } else if (status.phase === 'verifying' || status.phase === 'java' || status.phase === 'launching') {
-      if (versionSelect.value === launchTargetId) {
-        gameStatus.textContent = status.message ?? `使用 Java ${status.requiredJavaVersion} 启动游戏`;
-        gameStatus.title = status.javaPath ?? '';
-      }
-    } else if (status.phase === 'authlib-injector') {
-      if (versionSelect.value === launchTargetId) {
-        gameStatus.textContent = status.message ?? '正在准备 LittleSkin 登录组件';
-        statusBadge.textContent = 'YGGDRASIL';
-        launchHint.textContent = '校验 authlib-injector';
-      }
-    } else if (status.phase === 'exited') {
-      if (versionSelect.value === launchTargetId) {
-        const normalExit = status.code === 0;
-        gameStatus.textContent = normalExit
-          ? `${launchTargetId} 已退出`
-          : `${launchTargetId} 异常退出（${status.code ?? status.signal ?? '未知'}）`;
-        gameStatus.title = status.logPath ? `游戏日志：${status.logPath}` : '';
-        statusBadge.textContent = normalExit ? 'READY' : 'ERROR';
-        if (normalExit) showToast('游戏已退出');
-        else {
-          const detail = status.logError
-            ? `游戏日志保存失败（${status.logError}）`
-            : status.logPath ? `游戏日志：${status.logPath}` : '游戏日志不可用';
-          showProblem(new Error(`${gameStatus.textContent}\n${detail}`), '游戏异常退出');
-        }
-      }
-    }
-    updateLaunchButtonState();
-  });
-}
+// —— 首页启动状态模块装配（modules/launch-status-ui.js）——
+// 启动按钮文案与游戏进程回报由模块持有；活动进程集合、Java 就绪状态与任务标记通过
+// state 的读写器访问同一份数据，gameProcessKey 与提示函数按引用注入。
+const launchStatus = window.launcherUiModules.createLaunchStatusUi({
+  state: {
+    get launchRequestActive() { return launchRequestActive; },
+    get javaFixActive() { return javaFixActive; },
+    get versionDeleteActive() { return versionDeleteActive; },
+    get activeGameProfiles() { return activeGameProfiles; },
+    get javaReadiness() { return javaReadiness; },
+    get currentGameDirectory() { return currentGameDirectory; }
+  },
+  minecraft, versionSelect, launchButton, launchLabel, launchHint, gameStatus, statusBadge,
+  gameProcessKey, showToast, showProblem
+});
+const { updateLaunchButtonState } = launchStatus;
 
 let modpackUiModule;
 async function confirmModpack(info) {
@@ -2054,64 +1612,19 @@ async function installDroppedModpack(filePath) {
   return withModpackUi((ui) => ui.install(filePath));
 }
 
-let modpackDragDepth = 0;
-document.addEventListener('dragenter', (event) => {
-  if (!document.querySelector('#startupScreen').hidden) return;
-  if (!event.dataTransfer?.types.includes('Files')) return;
-  event.preventDefault();
-  modpackDragDepth += 1;
-  modpackDropOverlay.hidden = false;
-});
-
-document.addEventListener('dragover', (event) => {
-  if (!event.dataTransfer?.types.includes('Files')) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = 'copy';
-});
-
-document.addEventListener('dragleave', (event) => {
-  if (!event.dataTransfer?.types.includes('Files')) return;
-  modpackDragDepth = Math.max(0, modpackDragDepth - 1);
-  if (modpackDragDepth === 0) modpackDropOverlay.hidden = true;
-});
-
-let modImportActive = false;
-document.addEventListener('drop', async (event) => {
-  event.preventDefault();
-  if (!document.querySelector('#startupScreen').hidden) return;
-  modpackDragDepth = 0;
-  modpackDropOverlay.hidden = true;
-  const files = Array.from(event.dataTransfer?.files ?? []);
-  const paths = files.map(file => filesApi?.getPath?.(file));
-  if (!paths.length || paths.some(filePath => !filePath || !/\.(jar|mrpack|zip)$/i.test(filePath))) {
-    showToast('请拖入 Mod .jar，或 Modrinth .mrpack / CurseForge .zip 整合包');
-    return;
-  }
-  if (modImportActive || versionDownloadActive || versionDeleteActive || launchRequestActive || javaFixActive) {
-    showToast('请先等待当前任务完成后再导入');
-    return;
-  }
-  if (paths.some(filePath => /\.(mrpack|zip)$/i.test(filePath))) {
-    if (paths.length !== 1) { showToast('整合包请一次拖入一个；多个 Mod 可以一起拖入'); return; }
-    await installDroppedModpack(paths[0]);
-    return;
-  }
-  const targetId = versionSelect.value;
-  if (!targetId) { showToast('请先在游戏列表中选择已安装的游戏，再拖入 Mod'); return; }
-  if (!minecraft?.importModFile) { showToast('Mod 导入需在启动器应用中使用'); return; }
-  modImportActive = true;
-  let imported = 0;
-  const failures = [];
-  try {
-    showToast(`正在导入 ${paths.length} 个 Mod…`);
-    for (const filePath of paths) {
-      try { await minecraft.importModFile(targetId, filePath); imported++; }
-      catch (error) { failures.push(readableError(error)); }
-    }
-    showToast(failures.length
-      ? `已导入 ${imported} 个 Mod，${failures.length} 个失败：${failures[0]}`
-      : `已将 ${imported} 个 Mod 导入当前游戏，启动游戏后生效`, failures.length > 0);
-  } finally { modImportActive = false; }
+// —— 拖入导入模块装配（modules/mod-import-ui.js）——
+// 任务互斥标记与拖入提示都通过 state 读写器共享，「导入进行中」由模块写回同一份状态。
+window.launcherUiModules.createModImportUi({
+  state: {
+    get modImportActive() { return modImportActive; },
+    set modImportActive(value) { modImportActive = value; },
+    get versionDownloadActive() { return versionDownloadActive; },
+    get versionDeleteActive() { return versionDeleteActive; },
+    get launchRequestActive() { return launchRequestActive; },
+    get javaFixActive() { return javaFixActive; }
+  },
+  document, filesApi, minecraft, versionSelect, modpackDropOverlay,
+  showToast, readableError, installDroppedModpack
 });
 
 launchButton.addEventListener('click', () => {

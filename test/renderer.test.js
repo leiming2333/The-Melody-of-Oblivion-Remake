@@ -131,14 +131,15 @@ test('offline avatar follows the selected Steve or Alex skin', () => {
   const context = { URL };
   installUiBoundaries(context);
   vm.createContext(context);
+  // 皮肤头像逻辑已移到 modules/account-panel.js；改为加载真实模块（皮肤数据表仍在 renderer.js）。
   vm.runInContext(source.slice(
     source.indexOf('const defaultSkinUrls ='),
     source.indexOf('const selectedGameStorageKey =')
   ), context);
-  vm.runInContext(source.slice(
-    source.indexOf('function normalizedOnlineSkinUrl('),
-    source.indexOf('function rememberSelectedGame(')
-  ), context);
+  const { createAccountPanel } = require('../src/renderer/modules/account-panel');
+  context.applySkinAvatar = createAccountPanel({
+    defaultSkinUrls: vm.runInContext('defaultSkinUrls', context)
+  }).applySkinAvatar;
   const classes = new Set();
   const avatar = {
     style: {},
@@ -542,8 +543,9 @@ test('a game crash displays the saved diagnostic log while normal exit stays non
   installUiBoundaries(context);
   vm.createContext(context);
   loadGameProcessKey(source, context);
-  vm.runInContext(source.slice(source.indexOf('function updateLaunchButtonState()'),
-    source.indexOf('let modpackUiModule;')), context);
+  // 启动按钮状态与游戏进程回报已移到 modules/launch-status-ui.js；按真实模块加载。
+  const { createLaunchStatusUi } = require('../src/renderer/modules/launch-status-ui');
+  context.updateLaunchButtonState = createLaunchStatusUi({ ...context, state: context }).updateLaunchButtonState;
   receive({ phase: 'running', targetId: 'game', logPath: '/logs/game.log' });
   assert.equal(context.launchButton.disabled, true);
   receive({ phase: 'exited', targetId: 'game', code: 1, logPath: '/logs/game.log' });
@@ -1608,8 +1610,9 @@ test('launch hint previews Java readiness for the selected version', () => {
   installUiBoundaries(context);
   vm.createContext(context);
   loadGameProcessKey(source, context);
-  vm.runInContext(source.slice(source.indexOf('function updateLaunchButtonState()'),
-    source.indexOf('let modpackUiModule;')), context);
+  // 启动按钮状态已移到 modules/launch-status-ui.js；按真实模块加载。
+  const { createLaunchStatusUi } = require('../src/renderer/modules/launch-status-ui');
+  context.updateLaunchButtonState = createLaunchStatusUi({ ...context, state: context }).updateLaunchButtonState;
 
   context.javaReadiness = { status: 'ready', majorVersion: 21 };
   context.updateLaunchButtonState();
