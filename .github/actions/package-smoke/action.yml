@@ -57,7 +57,7 @@ runs:
         xvfb-run -a node scripts/verify-upgrade.cjs --target "$SMOKE_TARGET" --artifact "$artifact" --previous-artifact "$previous" --report "package-reports/upgrade-$SMOKE_TARGET.json"
     - name: Register QEMU for 32-bit ARM
       if: runner.os == 'Linux' && inputs.emulated == 'true'
-      uses: docker/setup-qemu-action@v3
+      uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       with:
         # The action only understands bare architecture names; "arm/v7" silently
         # registers nothing and the armhf container then fails with an exec
@@ -77,11 +77,15 @@ runs:
         # inside an armhf container under QEMU user mode. The report records the
         # mechanism and never claims native hardware.
         version=$(node -p 'require("./package.json").version')
+        # Released images are pinned by digest. The official node:26-bookworm-slim
+        # index (sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214)
+        # has no linux/arm/v7 manifest, so the armhf QEMU smoke keeps the pinned
+        # Node 20 Debian bookworm slim image that still publishes that platform.
         docker run --rm --platform linux/arm/v7 \
           -v "$PWD:/work" -w /work \
           -e SMOKE_ARCH -e SMOKE_TARGET -e SMOKE_ARTIFACT -e SMOKE_MECHANISM \
           -e SMOKE_VERSION="$version" \
-          node:20-bookworm-slim bash -lc '
+          node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 bash -lc '
             set -euo pipefail
             export DEBIAN_FRONTEND=noninteractive
             # Fail loudly when the emulator is missing instead of letting an

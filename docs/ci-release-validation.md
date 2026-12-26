@@ -25,9 +25,19 @@ runner 标签不是不可变镜像；每个构建另记实际 `ImageOS`、`Image
 - [package-smoke.yml](../.github/workflows/package-smoke.yml) 提供 PR 和手动运行的原生打包检查。
 - [build.yml](../.github/workflows/build.yml) 的手动构建可在 `targets` 输入单个目标或逗号分隔的列表，例如 `windows-x64,linux-arm64`。留空或填 `all` 构建全部平台。正式版本标签构建八个公开下载目标。[release-smoke.yml](../.github/workflows/release-smoke.yml) 检查有原生验收环境的所选目标。手动分支构建交付 Actions 产物。
 
-每个 `dist-<目标>` 包含启动器文件、官网下载用的 ZIP 和 `build-metadata.json`。macOS 的构建产物已经是 ZIP，可直接用于官网。`smoke-<目标>` 保存启动与升级报告。`verified-release-bundle` 汇总通过验证的产物、校验文件、排序后的 `SHA256SUMS` 和内含验证报告的 `release-manifest.json`。汇总时校验 Windows 和 Linux ZIP 内的文件与已验收的 EXE 或 AppImage 字节一致。标签构建还会下载最近 3 个稳定 Release，生成并实际还原验证 bsdiff + Zstandard 增量补丁。补丁、`patch-manifest.json` 与其 `.sha256` 一并进入发布目录。超过新包大小 60% 的补丁会被丢弃，全部超限时更新回退完整包。Actions 产物有保留期限，交付时需下载保存。
+每个 `dist-<目标>` 包含启动器文件、官网下载用的 ZIP 和 `build-metadata.json`。macOS 的构建产物已经是 ZIP，可直接用于官网。`smoke-<目标>` 保存启动与升级报告。`verified-release-bundle` 汇总通过验证的产物、校验文件、排序后的 `SHA256SUMS`、内含验证报告的 `release-manifest.json` 以及确定性 `sbom.cdx.json`（稳定标签构建同时包含其 `.sig`）。汇总时校验 Windows 和 Linux ZIP 内的文件与已验收的 EXE 或 AppImage 字节一致。标签构建还会下载最近 3 个稳定 Release，生成并实际还原验证 bsdiff + Zstandard 增量补丁。补丁、`patch-manifest.json` 与其 `.sha256` 一并进入发布目录。超过新包大小 60% 的补丁会被丢弃，全部超限时更新回退完整包。Actions 产物有保留期限，交付时需下载保存。
 
 汇总器严格检查预期文件名、非空内容、重复或缺失文件、源码提交、锁文件摘要、工具链、包内版本以及报告与安装包摘要的对应关系。构建清单记录文件大小、SHA-256、runner、源提交和验证状态。校验文件的文件项只包含文件名，不含构建机器绝对路径。ARMv7 没有运行时验收，清单中记为 `not-verified`。
+
+## 供应链固定、SBOM 与证明
+
+- 所有第三方 Actions 均固定到完整 40 位 commit SHA 并保留 `# vN` 版本注释，本地 `./` 动作不变；`scripts/verify-ci-policy.cjs` 扫描 `.github/workflows/*.yml` 与 `.github/actions/**/*.yml`，拒绝未固定 SHA 的 `uses:` 和浮动 `node-version: N.x`。`check.yml` 在检查任务中执行该脚本，网站任务固定 Node `26.10.0` 并执行 `npm run verify:toolchain`。`.github/dependabot.yml` 按月更新 github-actions 与 npm 依赖。
+- ARMv7 模拟烟测使用的容器镜像固定为 `node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0`。官方 `node:26-bookworm-slim`（`sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`）当前清单不包含 `linux/arm/v7`，因此该 armhf 路径不能直接换成 Node 26 镜像。
+- `scripts/generate-sbom.cjs` 从 `package.json` 与 `package-lock.json` 生成确定性的 CycloneDX 1.5 JSON，列出根组件和全部锁定包的名称、版本、许可证与 `pkg:npm/...` purl，按名称/版本排序，不写时间戳或绝对路径。`assemble` 在验证/补丁/sign 之后生成 `sbom.cdx.json`，稳定标签构建再次用 `scripts/sign-release.cjs` 签名；`publish-release.cjs` 允许旧发布包不含 SBOM，但新包若包含 `sbom.cdx.json` 则必须具备通过校验的 `sbom.cdx.json.sig`。
+- `assemble` 作业增加最小权限 `id-token: write` 与 `attestations: write`。仅标签构建使用固定 SHA 的 `actions/attest-build-provenance` 与 `actions/attest-sbom` 为最终便携 EXE、AppImage、macOS ZIP 生成构建来源与 SBOM 证明，并为 `sbom.cdx.json`、`release-manifest.json`、`SHA256SUMS` 生成来源证明；随后用 `gh attestation verify ... --repo "$GITHUB_REPOSITORY"` 验证。实际标签运行中的生成与验证结果仍需在下次正式发布时记录。
+- `scripts/configure-github-topics.cjs` 默认只做 dry-run，打印当前与期望 topics（`minecraft`、`minecraft-launcher`、`electron`、`fabric`、`forge`、`neoforge`、`quilt`、`modpack`、`launcher`）；`--apply` 通过 `PUT /repos/{owner}/{repo}/topics` 更新。写入需要来自 PAT 或 GitHub App 的 `GITHUB_TOKEN` 并具备仓库管理/topics 权限，默认 Actions token 没有仓库管理权限。远端 topics 的实际修改仍是外部待办，不在 CI 中自动执行。
+
+平台签名门禁与构建后验证见[发布签名](release-signing.md)；证书、Apple 凭据、真实平台实机验证、标准 NSIS 签名、真实标签 attestation 运行和远端 topics 写入仍需维护者在仓库外完成。
 
 ## 启动与升级验收范围
 
@@ -47,7 +57,7 @@ ARMv7 曾尝试用 QEMU 用户态替代原生验收：`ubuntu-24.04` 上注册 b
 
 版本标签 `v<package.json.version>` 触发公开发布。流程校验标签与检出的源码、锁文件及包内版本，等待八个目标的产物和七类原生报告验证通过，再生成并验证增量补丁，最后上传 draft 并公开。已有公开版本仅允许相同摘要的幂等重跑。发布前还会核对补丁清单、目标包摘要、补丁文件大小与 SHA-256。
 
-GitHub Release 提供八个更新包、增量补丁、已签名的完整发布清单和校验文件。清单中带 `archiveOf` 的六个 Windows 和 Linux ZIP 由对象存储提供。同步器逐个回读校验大小与 SHA-256，所有文件和补丁验证成功后才更新 `releases/latest.json`。配置 Vercel Blob 时可用作 R2 的备用镜像。手动回填优先恢复同一标签的完整 Actions 产物，历史版本也可从 GitHub Release 恢复。官网优先下载 ZIP，启动器继续使用各平台的更新包。详见 [对象存储下载](object-storage-downloads.md)。
+GitHub Release 提供六个 Windows EXE 和 Linux AppImage，以及已签名的完整发布清单和校验文件。完整 Actions 产物会同步至对象存储，其中包含八个官网 ZIP、增量补丁及其签名。同步器回读并校验大小与 SHA-256，更新 `releases/latest.json` 成功后才公开 GitHub Release。Vercel Blob 可用作 R2 的备用镜像。手动回填优先恢复同一标签的完整 Actions 产物，历史版本也可从 GitHub Release 恢复。详见 [对象存储下载](object-storage-downloads.md)。
 
 ## 本地交付检查
 

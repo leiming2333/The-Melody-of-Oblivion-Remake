@@ -34,8 +34,8 @@ test('required signing rejects whitespace-only certificates and notarization cre
   const required = { MELODY_REQUIRE_CODE_SIGNING: 'true', CSC_LINK: ' \t' };
   assert.throws(() => platformSigningArguments('win32', required), /CSC_LINK/);
   assert.throws(() => platformSigningArguments('darwin', required), /CSC_LINK/);
-  const mac = { ...required, CSC_LINK: 'certificate.p12', APPLE_ID: 'developer@example.test',
-    APPLE_APP_SPECIFIC_PASSWORD: 'fixture', APPLE_TEAM_ID: 'TEAM123' };
+  const mac = { ...required, CSC_LINK: 'certificate.p12', CSC_KEY_PASSWORD: 'certificate-password',
+    APPLE_ID: 'developer@example.test', APPLE_APP_SPECIFIC_PASSWORD: 'fixture', APPLE_TEAM_ID: 'TEAM123' };
   for (const name of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
     assert.throws(() => platformSigningArguments('darwin', { ...mac, [name]: ' \n' }), /notarization credentials/);
   }

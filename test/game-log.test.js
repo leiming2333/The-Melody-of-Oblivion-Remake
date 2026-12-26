@@ -6,7 +6,7 @@ const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { fork } = require('node:child_process');
 const { PassThrough } = require('node:stream');
-const { createGameLog } = require('../src/main/minecraft/game-log');
+const { createGameLog, gameLogRedaction, redactGameOutput } = require('../src/main/minecraft/game-log');
 const { MinecraftLauncher } = require('../src/main/minecraft/launch-core');
 
 async function fixture(t) {
@@ -34,6 +34,32 @@ test('game logs redact credentials split across chunks and preserve both output 
   assert.ok(output.includes('[stderr] Java error: main class missing'));
   assert.ok(output.includes('[REDACTED]'));
   if (process.platform !== 'win32') assert.equal((await fs.stat(log.filePath)).mode & 0o777, 0o600);
+});
+
+test('game log redaction hides the playing account, chat, server addresses and long-lived refresh tokens from log writers', async (t) => {
+  const root = await fixture(t);
+  const redaction = gameLogRedaction({
+    name: 'Player_01', accessToken: 'short-lived-access-value', microsoftRefreshToken: 'refresh-never-for-logs'
+  });
+  assert.deepEqual(redaction.playerNames, ['Player_01']);
+  assert.equal(JSON.stringify(redaction).includes('refresh-never-for-logs'), false);
+  assert.equal(JSON.stringify(redaction).includes('short-lived-access-value'), true);
+  const log = await createGameLog(root, 'base', { name: 'Player_01', accessToken: 'short-lived-access-value' });
+  log.write('stdout', Buffer.from('Setting user: Player_01\n[CHAT] <Player_01> hello from Player_010 and MyPlayer_01\n'));
+  log.write('stderr', Buffer.from('Player_01 joined the game\nConnecting to play.example.com, 25565\n--server mc.example.org --port 25565\n'));
+  await log.close('Exit 0');
+  const output = await fs.readFile(log.filePath, 'utf8');
+  assert.doesNotMatch(output, /(?<![A-Za-z0-9_])Player_01(?![A-Za-z0-9_])/);
+  assert.equal(output.includes('play.example.com'), false);
+  assert.equal(output.includes('mc.example.org'), false);
+  assert.match(output, /Setting user: \[PLAYER\]/);
+  assert.match(output, /\[CHAT\] <\[PLAYER\]>/);
+  assert.match(output, /Connecting to \[REDACTED-SERVER\], 25565/);
+  assert.match(output, /--server \[REDACTED-SERVER\] --port 25565/);
+  assert.match(output, /Player_010 and MyPlayer_01/, 'boundary matching keeps longer identifiers intact');
+  const direct = redactGameOutput('Authorization: Basic header-secret password="escaped\\"value-secret" token:session-value:uuid',
+    ['short-lived-access-value'], { playerNames: ['Player_01'] });
+  for (const secret of ['header-secret', 'escaped', 'value-secret', 'session-value']) assert.equal(direct.includes(secret), false, secret);
 });
 
 test('large output keeps a bounded tail, handles UTF-8 chunk boundaries, and discards oversized secret lines', async (t) => {

@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const { safePath } = require('./installation-files');
+const { redactSensitiveText } = require('../../shared/redaction');
 
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 5;
@@ -10,24 +11,39 @@ const activeLogs = new Set();
 const TRUNCATED_MESSAGE = Buffer.from('[launcher] Earlier output omitted because the log reached its size limit.\n');
 
 function gameLogSecrets(account) {
-  return ['accessToken', 'microsoftRefreshToken', 'refreshToken', 'clientToken']
+  // Only credentials passed into the Java process need to be known by the log
+  // writer for exact-match redaction. Long-lived Microsoft refresh tokens never
+  // enter launch arguments or game output.
+  return ['accessToken', 'clientToken']
     .map((field) => account?.[field]).filter((value) => typeof value === 'string' && value && value !== '0')
     .flatMap((value) => [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)])
     .sort((left, right) => right.length - left.length);
 }
 
-function redactGameOutput(value, secrets = []) {
-  let output = String(value);
-  for (const secret of secrets) {
-    if (typeof secret === 'string' && secret && secret !== '0') {
-      output = output.split(secret).join('[REDACTED]');
-    }
+function gameLogRedaction(account) {
+  return { secrets: gameLogSecrets(account), playerNames: account?.name ? [account.name] : [] };
+}
+
+function redactIdentityText(output, { playerNames = [], redactServers = true } = {}) {
+  let value = output;
+  for (const name of playerNames) {
+    if (typeof name !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(name)) continue;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Minecraft names are ASCII identifiers. Keep mod identifiers intact while
+    // masking chat, join/leave and authentication lines containing the player.
+    value = value.replace(new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, 'gi'), '[PLAYER]');
   }
-  return output
-    .replace(/\b(Bearer|Basic)\s+\S+/gi, '$1 [REDACTED]')
-    .replace(/((?:access[_-]?token|refresh[_-]?token|microsoftRefreshToken|clientToken|password|device_code|user_code)["']?\s*(?:[:=]\s*|\s+))(?:("(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])*')|([^\s,;]+))/gi, '$1[REDACTED]')
-    .replace(/\btoken:[^:\s]+:/gi, 'token:[REDACTED]:')
-    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[REDACTED]');
+  if (redactServers) {
+    value = value
+      .replace(/(\bConnecting to (?:the )?(?:server )?)([^\s,;]+)((?:,\s*\d+)?)/gi, '$1[REDACTED-SERVER]$3')
+      .replace(/(\b(?:server(?: address| host)?|hostname|remote host)\s*[:=]\s*)([^\s,;]+)/gi, '$1[REDACTED-SERVER]')
+      .replace(/(--(?:server|host)\s+)([^\s,;]+)/gi, '$1[REDACTED-SERVER]');
+  }
+  return value;
+}
+
+function redactGameOutput(value, secrets = [], identities = {}) {
+  return redactIdentityText(redactSensitiveText(value, { secrets }), identities);
 }
 
 async function pruneLogs(directory, maximumFiles) {
@@ -66,6 +82,7 @@ class GameLog {
   constructor(filePath, secrets, options = {}) {
     this.filePath = filePath;
     this.secrets = secrets;
+    this.identities = { playerNames: options.playerNames ?? [], redactServers: options.redactServers !== false };
     this.maxBytes = Math.max(512, options.maxBytes ?? DEFAULT_MAX_BYTES);
     this.maxLineBytes = Math.min(64 * 1024, Math.floor(this.maxBytes / 2));
     this.maxFiles = Math.max(1, options.maxFiles ?? DEFAULT_MAX_FILES);
@@ -82,7 +99,7 @@ class GameLog {
   }
 
   append(line) {
-    const entry = Buffer.from(`${redactGameOutput(line, this.secrets)}\n`);
+    const entry = Buffer.from(`${redactGameOutput(line, this.secrets, this.identities)}\n`);
     this.chunks.push(entry);
     this.contentBytes += entry.length;
     this.cachedContent = undefined;
@@ -199,7 +216,10 @@ async function createGameLog(gameDirectory, profileId, account, options = {}) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const filePath = safePath(directory, `game-${stamp}-${process.pid}-${crypto.randomUUID()}.log`);
   await fs.writeFile(filePath, '', { flag: 'wx', mode: 0o600 });
-  const log = new GameLog(filePath, gameLogSecrets(account), options);
+  const log = new GameLog(filePath, options.redaction?.secrets ?? gameLogSecrets(account), {
+    ...options,
+    playerNames: options.redaction?.playerNames ?? (account?.name ? [account.name] : [])
+  });
   activeLogs.add(filePath);
   log.append(`[launcher] Game ${profileId}; started ${new Date().toISOString()}`);
   await log.flush();
@@ -207,4 +227,5 @@ async function createGameLog(gameDirectory, profileId, account, options = {}) {
   return log;
 }
 
-module.exports = { DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES, createGameLog, gameLogSecrets, redactGameOutput };
+module.exports = { DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES, createGameLog, gameLogSecrets, gameLogRedaction,
+  redactGameOutput, redactIdentityText };

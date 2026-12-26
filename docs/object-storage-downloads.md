@@ -5,17 +5,17 @@ Cloudflare R2 保留公共启动器更新包、官网下载 ZIP 和发布清单�
 ## 配置与发布
 
 - Vercel 项目和 GitHub Actions 仓库配置 R2 的公开地址及同步凭据。`R2_SECRET_ACCESS_KEY` 只保存为 GitHub Actions Secret，不提交到仓库。
-- 标签发布流程在构建、原生验收和 GitHub Release 发布完成后同步对象存储。未配置 R2 时，发布流程可使用 Vercel Blob。
-- 同步覆盖发布清单列出的平台。Windows 和 Linux 同步启动器的原始更新包与官网 ZIP，macOS 复用原有 ZIP。
+- 标签发布流程在构建和原生验收后准备 GitHub Release 草稿。对象存储校验通过后才公开草稿。可使用 R2 或 Vercel Blob。
+- 同步覆盖发布清单列出的平台。Windows 和 Linux 同步原始更新包与官网下载 ZIP。macOS 安装和自动更新共用对象存储里的原生 ZIP。
 - 对象按 `releases/<tag>/<官方文件名>` 保存。新对象须经公开地址回读，匹配已发布清单中的大小与 SHA-256。复用已有 R2 对象时，也核对源站文件。更新包与 ZIP 全部通过后才更新 `releases/latest.json`。
 - R2 对 gzip 响应返回弱 ETag，而 `If-Match` 使用强比较；更新 latest 时显式请求 `Accept-Encoding: identity` 以取得强 ETag 并做条件写入。并发冲突会重试，连续失败不会覆盖旧 latest。
-- 增量补丁单独保存在 `patches/<tag>/patch-manifest.json` 和 `patches/<tag>/patch-*.patch`，同样回读校验后才进入 latest 更新步骤。补丁路径与完整包路径互不覆盖，启动器优先读取该镜像，失败回退 GitHub。
+- 增量补丁从完整 Actions 产物同步。R2 将补丁和清单保存在 `patches/<tag>/`，签名保存在 `releases/<tag>/`。补丁通过回读校验后才更新 latest。启动器优先读取 R2，历史版本可回退到 GitHub 上的补丁。
 - 已存在的同版本发布清单必须一致；已存在的安装包须验证一致后复用。补齐同版本其他平台不更改已公开 GitHub Release。
 - 保留历史版本需要相应存储空间，下载产生对象存储传输用量。扩容与删除历史文件应单独决定。
 
 ## 回填现有版本
 
-在 GitHub Actions 运行 `Sync an existing release to Cloudflare R2`，分支选择 main，输入已公开的版本。回填优先恢复同标签的 `verified-release-bundle`。Actions 默认保留该产物 30 天。历史版本可用 GitHub Release 中的完整附件回填。新版 GitHub Release 的签名清单仍记录官网下载 ZIP，ZIP 本身由对象存储提供。
+在 GitHub Actions 运行 `Sync an existing release to Cloudflare R2`，分支选择 main，输入已公开的版本。回填优先恢复同标签的 `verified-release-bundle`，Actions 默认只保留该产物 30 天，长期发布需要另行归档完整构件。回填沿用当前验签链：内置公钥非空时，安装包、清单与补丁缺少有效 `.sig` 会失败，因此不能把没有发布签名的早期版本（v2.2.0 之前）直接当作可验签历史资产同步，更不能用关闭验签来“补齐”；这类历史文件只能独立归档并明确标注。新版 GitHub Release 的签名清单仍记录官网下载 ZIP，ZIP 本身由对象存储提供。
 
 验收时确认官网 `/api/latest-release` 返回正确版本，各平台 ZIP 的 R2 下载地址均与 GitHub 的 size/digest 一致，并实际测试对象的 HEAD、Range 与完整下载校验。官网最多有数分钟元数据缓存；未确认对象就绪时不会标为对象存储下载。
 
@@ -26,6 +26,8 @@ Cloudflare R2 保留公共启动器更新包、官网下载 ZIP 和发布清单�
 Worker 流式转发 R2 上的官网下载包，失败时依次尝试 Blob 与 GitHub。只缓存不超过 1 MiB 的完整小对象或对齐分段，不在 JavaScript 中逐块搬运大安装包。缓存读取也必须先验证许可；浏览器响应为 `private, no-store, no-transform`。网页显示速度、进度与取消；取消或关闭页面丢弃本次内存分段。
 
 **不能将旧 Worker 直接绑定到 `downloads.melodyoblivion.xyz`。** 该域名及 `/releases/latest.json`、`/releases/<tag>/manifest.json` 与公共安装包继续用于 R2 同步、发布校验和启动器更新。恢复网关默认使用 `verified-downloads.melodyoblivion.xyz`；也支持官网 `/verified-downloads` 独立路径，但只能绑定窄路径，不能覆盖整个官网。
+
+当前增量补丁镜像的签名发现仅实现 R2 路径。仅配置 Vercel Blob 时同步任务仍会上传补丁，但启动器会安全回退完整包，不能宣称 Blob-only 具备增量下载收益。
 
 配置 Vercel Production 环境变量：
 

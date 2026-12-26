@@ -18,8 +18,15 @@ const DEFAULT_SEGMENT_CONCURRENCY = 8;
 const SEGMENT_THRESHOLD_BYTES = 4 * 1024 * 1024;
 const MIN_SEGMENT_SIZE_BYTES = 1 * 1024 * 1024;
 const DEFAULT_SLOW_GRACE_MS = 10000;
+// 单文件慢速阈值。注意这是「单个连接」的下限，不是「整条线路」的下限：
+// 32 路并发共享同一条出口带宽时，每个连接分到的速率约为总量的 1/32。
+// 若按 96 KB/s 逐连接判定，一条 1 MB/s 的线路在满并发时每路只有约 32 KB/s，
+// 必然被误判为「速度过慢」而中止，最终报「下载失败」。因此实际判定阈值
+// 还要按当前并发数缩放，见 slowThresholdFor()。
 const DEFAULT_SLOW_THRESHOLD_BYTES_PER_SECOND = 96 * 1024;
 const DEFAULT_SLOW_CHECK_INTERVAL_MS = 1000;
+// 慢速判定只对「大到值得切换线路」的文件启用。小文件传输时间本来就短，
+// 采样噪声远大于信号，切换收益低而误伤成本高。
 const DEFAULT_SLOW_MINIMUM_SIZE = 2 * 1024 * 1024;
 const DEFAULT_IDLE_TIMEOUT_MS = 15000;
 // BMCLAPI 对单 IP 的并发请求模式敏感：以文件池全并发（32 路）直冲镜像会触发
@@ -61,14 +68,31 @@ function sourceDetailsFromUrl(url) {
   };
 }
 
+// 慢速判定必须考虑并发度。32 路并发时单连接只能分到整条线路带宽的约 1/32，
+// 用固定的单连接阈值会把「线路正常但并发高」误判成「线路过慢」，从而中止
+// 本来能成功的下载。这里把阈值按并发数缩小，同时保留一个绝对下限，避免
+// 并发很高时阈值退化成 0 而永远不触发。
+const SLOW_THRESHOLD_CONCURRENCY_FLOOR_BYTES_PER_SECOND = 8 * 1024;
+
+function slowThresholdFor(threshold, concurrency, { defaultThreshold = DEFAULT_SLOW_THRESHOLD_BYTES_PER_SECOND } = {}) {
+  const lanes = Number.isFinite(concurrency) && concurrency > 0 ? concurrency : 1;
+  const scaled = Math.round(threshold / lanes);
+  // Preserve explicit per-connection overrides exactly. Only the default
+  // pool threshold is scaled and protected by the absolute floor.
+  return threshold === defaultThreshold
+    ? Math.max(SLOW_THRESHOLD_CONCURRENCY_FLOOR_BYTES_PER_SECOND, scaled)
+    : Math.max(1, scaled);
+}
+
 function createTransferMonitor(task, controller, canSwitchSource) {
   const minimumSize = task.slowMinimumSize ?? DEFAULT_SLOW_MINIMUM_SIZE;
   const slowEnabled = canSwitchSource && (
     !Number.isFinite(task.size) || task.size >= minimumSize
   );
   const graceMs = task.slowGraceMs ?? DEFAULT_SLOW_GRACE_MS;
-  const threshold = task.slowThresholdBytesPerSecond
-    ?? DEFAULT_SLOW_THRESHOLD_BYTES_PER_SECOND;
+  const threshold = task.slowThresholdBytesPerSecond === undefined
+    ? slowThresholdFor(DEFAULT_SLOW_THRESHOLD_BYTES_PER_SECOND, task.concurrency)
+    : task.slowThresholdBytesPerSecond;
   const intervalMs = task.slowCheckIntervalMs ?? DEFAULT_SLOW_CHECK_INTERVAL_MS;
   const idleTimeoutMs = task.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const windowMs = Math.max(intervalMs * 2, Math.min(5000, graceMs));
@@ -493,8 +517,15 @@ async function downloadFile(task) {
   await fsPromises.mkdir(path.dirname(task.destination), { recursive: true });
   const temporary = `${task.destination}.${process.pid}-${crypto.randomUUID()}.part`;
   const errors = [];
+  const retryAfterMs = [];
+  let failureStatus;
 
-  for (let urlIndex = 0; urlIndex < task.urls.length; urlIndex += 1) {
+  const maxFileAttempts = Number.isInteger(task.maxAttempts) && task.maxAttempts > 0
+    ? Math.min(task.maxAttempts, 5) : 1;
+  let attempt = 0;
+  while (attempt < maxFileAttempts) {
+    attempt += 1;
+    for (let urlIndex = 0; urlIndex < task.urls.length; urlIndex += 1) {
     const url = task.urls[urlIndex];
     const nextUrl = task.urls[urlIndex + 1];
 
@@ -615,14 +646,37 @@ async function downloadFile(task) {
         errors.push(`${url}: 下载连接已中止`);
         continue;
       }
+      if (['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR', 'EISDIR', 'EIO', 'EMFILE', 'ENFILE'].includes(error?.code)) {
+        // Local disk/permission failures are not mirror health signals and
+        // retrying another URL cannot succeed. Preserve the code for callers.
+        const local = new Error(`本地写入失败 ${task.label}：${error.message}`, { cause: error });
+        local.code = error.code;
+        local.retryable = false;
+        local.phase = 'downloading';
+        throw local;
+      }
+      if (Number.isInteger(error?.status)) failureStatus = error.status;
+      if (error?.status === 429 && error.retryAfterMs) retryAfterMs.push(error.retryAfterMs);
       errors.push(`${url}: ${error.message}`);
+      if (error?.status === 429 && error.retryAfterMs) break;
     } finally {
       monitor.stop();
       if (gate) releaseMirrorGate(gate);
     }
+    }
+    if (attempt >= maxFileAttempts) break;
+    if (errors.some((message) => /HTTP (?:401|403|404|410|416)/i.test(message))) break;
+    const delay = task.retryDelayMs ?? 100;
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay * attempt));
+    throwIfAborted(task.signal);
   }
 
-  throw new Error(`下载失败 ${task.label}\n${errors.join('\n')}`);
+  const failure = new Error(`下载失败 ${task.label}\n${errors.join('\n')}`);
+  failure.code = 'DOWNLOAD_FAILED';
+  failure.phase = 'downloading';
+  if (failureStatus) failure.status = failureStatus;
+  if (retryAfterMs.length) failure.retryAfterMs = Math.min(...retryAfterMs);
+  throw failure;
 }
 
 async function runPool(items, concurrency, worker, signal) {
@@ -939,6 +993,9 @@ class MinecraftDownloader {
         ...task,
         signal: poolSignal,
         segmentConcurrency: this.segmentConcurrency,
+        // 慢速判定按实际并发缩放：所有文件共享同一条出口带宽，
+        // 单连接分到的速率约为总带宽 / 并发数。
+        concurrency: Math.min(this.concurrency, Math.max(downloadTasks.length, 1)),
         ...progressTracker.hooks(task)
       });
       progressTracker.complete(
@@ -1402,6 +1459,8 @@ module.exports = {
   DEFAULT_SLOW_GRACE_MS,
   DEFAULT_SLOW_MINIMUM_SIZE,
   DEFAULT_SLOW_THRESHOLD_BYTES_PER_SECOND,
+  SLOW_THRESHOLD_CONCURRENCY_FLOOR_BYTES_PER_SECOND,
+  slowThresholdFor,
   INSTALLATION_MARKER_FILE,
   MIRROR_ATTEMPT_CONCURRENCY,
   MIRROR_QUARANTINE_FAILURES,

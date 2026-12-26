@@ -130,7 +130,8 @@ async function buildPatches({
   if (!safeRelativeName(path.basename(releaseDir ?? '')) || !safeRelativeName(path.basename(bsdiffPath ?? ''))) {
     throw new Error('Patch directories or bsdiff executable are invalid');
   }
-  const releaseManifest = JSON.parse(await fs.readFile(path.join(releaseDir, 'release-manifest.json'), 'utf8'));
+  const releaseManifestPath = path.join(releaseDir, 'release-manifest.json');
+  const releaseManifest = JSON.parse(await fs.readFile(releaseManifestPath, 'utf8'));
   const targetTag = normalizeTag(releaseManifest?.tag);
   if (!targetTag) throw new Error('Current release tag is invalid');
   if (!Number.isFinite(maxRatio) || maxRatio <= 0 || maxRatio > MAX_PATCH_RATIO) {
@@ -161,6 +162,10 @@ async function buildPatches({
   if (!sources.length) {
     await fs.rm(path.join(releaseDir, PATCH_MANIFEST_NAME), { force: true }).catch(() => {});
     await fs.rm(path.join(releaseDir, `${PATCH_MANIFEST_NAME}.sha256`), { force: true }).catch(() => {});
+    if (Object.hasOwn(releaseManifest, 'patchManifest')) {
+      delete releaseManifest.patchManifest;
+      await fs.writeFile(releaseManifestPath, `${JSON.stringify(releaseManifest, null, 2)}\n`);
+    }
     log('No patch met the size budget; the release will use full downloads only.');
     return null;
   }
@@ -172,9 +177,13 @@ async function buildPatches({
   };
   readPatchManifest(manifest, { currentTag: sources[0].from, targetTag });
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
-  await fs.writeFile(path.join(releaseDir, PATCH_MANIFEST_NAME), text);
+  const patchManifestPath = path.join(releaseDir, PATCH_MANIFEST_NAME);
+  await fs.writeFile(patchManifestPath, text);
+  const sha256 = await hashFile(patchManifestPath);
   await fs.writeFile(path.join(releaseDir, `${PATCH_MANIFEST_NAME}.sha256`),
-    `${await hashFile(path.join(releaseDir, PATCH_MANIFEST_NAME))}  ${PATCH_MANIFEST_NAME}\n`);
+    `${sha256}  ${PATCH_MANIFEST_NAME}\n`);
+  releaseManifest.patchManifest = { size: Buffer.byteLength(text), sha256 };
+  await fs.writeFile(releaseManifestPath, `${JSON.stringify(releaseManifest, null, 2)}\n`);
   return manifest;
 }
 

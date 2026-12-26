@@ -36,11 +36,16 @@ CI 使用 electron-builder 自带证书签名和 `@electron/notarize` 集成，�
 | --- | --- |
 | `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` | Windows Authenticode 证书和密码 |
 | `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` | macOS Developer ID Application 证书和密码 |
-| `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` | Apple 公证身份 |
+| `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` | Apple 公证身份（与 API Key 方案二选一） |
+| `APPLE_API_KEY` / `APPLE_API_KEY_ID` / `APPLE_API_ISSUER` | Apple API Key 公证身份（与 Apple ID 方案二选一） |
 
-证书来源支持 electron-builder 认可的 `CSC_LINK` 格式，建议使用 secret 中的 base64 内容。macOS 启用 hardened runtime，entitlements 允许 Electron JIT 及打包本地模块。仓库变量 `MELODY_REQUIRE_CODE_SIGNING=true` 会强制 Windows/macOS 有效签名，macOS 还要求公证凭据齐全；缺少配置即中止。Linux 使用独立发布签名。
+证书来源支持 electron-builder 认可的 `CSC_LINK` 格式，建议使用 secret 中的 base64 内容。macOS 启用 hardened runtime，entitlements 允许 Electron JIT 及打包本地模块。仓库变量 `MELODY_REQUIRE_CODE_SIGNING=true` 会强制 Windows/macOS 有效签名：两种平台都必须提供非空的 `CSC_LINK` 与 `CSC_KEY_PASSWORD`（Windows 允许回退到 `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD`）；macOS 还必须完整提供 Apple ID 三项或 API Key 三项公证凭据。空白或仅含空白的 `CSC_*`、`WIN_CSC_*`、`MAC_CSC_*` 与 `APPLE_*` 变量会在传给 electron-builder 前移除，缺任一项即中止。Linux 使用独立发布签名。
 
-证书须由维护者申请配置。本次没有证书，未执行 Authenticode、Apple 公证或全平台签名实机验收。强制变量未开启时仍可生成未做平台签名的测试包；不要仅凭配置宣称产物已经签名。
+强制签名构建在 electron-builder 完成后、写入 `build-metadata.json` 之前调用 `scripts/verify-platform-signing.cjs`：Windows 对每个便携 EXE 运行 PowerShell `Get-AuthenticodeSignature`，要求 `Status=Valid`，配置 `MELODY_WINDOWS_SIGNER_THUMBPRINT` 时还核对签名证书指纹；macOS 对 `.app` 执行 `codesign --verify --deep --strict --verbose=2`、解析 `codesign -dv --verbose=4` 的 `TeamIdentifier` 并核对 `APPLE_TEAM_ID`、执行 `spctl --assess --type execute --verbose` 与 `xcrun stapler validate`；Linux 返回 skipped 报告。验证失败会中止构建且不写元数据，成功时 `build-metadata.json` 记录 `platformSignature`，非强制构建记录 `{ required: false, verified: false, skipped: true }`。该检查仅覆盖当前便携 EXE 与 macOS `.app`，尚未实现或签名标准 NSIS 安装器。
+
+稳定标签汇总阶段还会由 `scripts/generate-sbom.cjs` 生成确定性 CycloneDX 1.5 `sbom.cdx.json`，并通过 `scripts/sign-release.cjs` 一并生成 `sbom.cdx.json.sig`；`publish-release.cjs` 兼容没有 SBOM 的旧发布包，但新包中一旦出现 SBOM 就必须通过签名校验。GitHub Attestations 与 Actions 固定策略见[持续检查与发布验证](ci-release-validation.md)。
+
+证书、Apple 凭据与发布基础设施仍属外部待办：证书须由维护者申请配置，本仓库没有真实证书或公证凭据，未执行 Authenticode、Apple 公证或全平台签名实机验收。强制变量未开启时仍可生成未做平台签名的测试包；不要仅凭配置或本地模拟测试宣称产物已经签名。
 
 ## 第三方验签
 

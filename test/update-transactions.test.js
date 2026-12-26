@@ -26,14 +26,13 @@ async function fixture(t, { platform = 'linux', version = '1.0.0', nextVersion =
   const bytes = Buffer.from(nextVersion);
   const asset = { name: `Launcher-${platform === 'win32' ? 'Windows-x64.exe' : platform === 'darwin' ? 'macOS-x64.zip' : 'Linux-x64.AppImage'}`,
     browser_download_url: 'https://example.test/update', size: bytes.length, digest: `sha256:${digest(bytes)}` };
-  const calls = { quit: 0, relaunch: 0, trash: [] };
+  const calls = { quit: 0, relaunch: 0 };
   const manager = new UpdateManager({
     trustedKeys: [],
     app: { isPackaged: true, getVersion: () => version,
       getPath: (key) => key === 'exe' ? path.join(target, 'Contents', 'MacOS', 'Launcher') : path.join(directory, key),
       quit: () => calls.quit++, relaunch: () => calls.relaunch++ },
     platform, arch: 'x64', installationTarget: target,
-    shell: { trashItem: async (filePath) => { calls.trash.push(filePath); await fs.unlink(filePath); } },
     env: platform === 'linux' ? { APPIMAGE: target } : platform === 'win32' ? { PORTABLE_EXECUTABLE_FILE: target, PORTABLE_EXECUTABLE_DIR: directory } : {},
     fetchImpl: async () => ({ ok: true, json: async () => ({ tag_name: `v${nextVersion}`, assets: [asset] }) }),
     downloadFile: async (_url, filePath) => fs.writeFile(filePath, bytes),
@@ -170,6 +169,15 @@ test('choosing to keep the current version removes the prepared update after a r
   assert.equal(await fs.readFile(first.target, 'utf8'), '1.0.0');
 });
 
+test('rollback is refused while the latest transaction is only a prepared download', async (t) => {
+  const first = await fixture(t);
+  await first.manager.check();
+  assert.equal(first.manager.transaction.phase, 'prepared');
+  await assert.rejects(first.manager.recover('rollback'), /当前更新阶段不能回滚/);
+  assert.equal(await fs.readFile(first.target, 'utf8'), '1.0.0');
+  assert.equal(first.manager.publicState().installing, undefined);
+});
+
 test('unconfirmed startup reports recovery, does not roll back by time, and can restore the known backup', async (t) => {
   const first = await fixture(t);
   await first.manager.check(); await first.manager.install();
@@ -190,23 +198,6 @@ test('transaction identity isolates different portable paths sharing userData an
   report.records[0].backupPath = path.join(first.directory, 'personal-data');
   await fs.writeFile(first.manager.store.filePath, JSON.stringify(report));
   await assert.rejects(first.manager.store.load(), /路径无效/);
-});
-
-test('manual legacy cleanup recycles only selected unchanged files and excludes current/known backups', async (t) => {
-  const { manager, directory, target, calls } = await fixture(t, { platform: 'win32' });
-  const old = path.join(directory, 'The-Melody-of-Oblivion-Remake-v0.5.0-Windows-x64.exe');
-  const changed = path.join(directory, 'The-Melody-of-Oblivion-Remake-v0.6.0-Windows-x64.exe');
-  const personal = path.join(directory, 'personal.exe');
-  await Promise.all([fs.writeFile(old, 'old'), fs.writeFile(changed, 'before'), fs.writeFile(personal, 'mine')]);
-  const entries = await manager.listHistory();
-  assert.equal(entries.length, 2);
-  await fs.writeFile(changed, 'after');
-  const result = await manager.cleanupHistory(entries.map((entry) => entry.id).concat('not-a-candidate'));
-  assert.equal(result.removed.length, 1); assert.equal(result.skipped.length, 2);
-  assert.deepEqual(calls.trash, [old]);
-  assert.equal(await fs.readFile(personal, 'utf8'), 'mine');
-  assert.equal(await fs.readFile(target, 'utf8'), '1.0.0');
-  assert.equal(await fs.readFile(changed, 'utf8'), 'after');
 });
 
 test('macOS prepares one validated bundle with ditto and preserves local data', async (t) => {

@@ -6,7 +6,14 @@ function registerUpdateIpc({ ipcMain, getUpdateManager }) {
   if (registrations.has(ipcMain)) return;
   registerTaskHandler(ipcMain, 'updater:get-state', async () => {
     const manager = getUpdateManager();
-    await manager.initialize?.();
+    // initialize() 在读取事务记录失败时会抛错，但它抛出前已经把错误状态写进
+    // state，其中包含 currentVersion。状态查询不该因此整体失败：否则界面拿不到
+    // 版本号，只能显示成「Launcher」而看不到具体版本。
+    try {
+      await manager.initialize?.();
+    } catch {
+      // 事务记录损坏不影响读取当前版本与已知状态，交给界面显示 error。
+    }
     return manager.publicState();
   });
   registerTaskHandler(ipcMain, 'updater:check', async () => {
@@ -20,8 +27,6 @@ function registerUpdateIpc({ ipcMain, getUpdateManager }) {
   registerTaskHandler(ipcMain, 'updater:install', () => getUpdateManager().install());
   registerTaskHandler(ipcMain, 'updater:cancel', () => getUpdateManager().cancel());
   registerTaskHandler(ipcMain, 'updater:recover', (_event, action) => getUpdateManager().recover(action));
-  registerTaskHandler(ipcMain, 'updater:list-history', () => getUpdateManager().listHistory());
-  registerTaskHandler(ipcMain, 'updater:cleanup-history', (_event, ids) => getUpdateManager().cleanupHistory(ids));
   registrations.set(ipcMain, true);
 }
 

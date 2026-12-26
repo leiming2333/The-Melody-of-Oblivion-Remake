@@ -60,7 +60,7 @@ test('transient Microsoft refresh failures do not mark the account as signed out
   }), (error) => error.code !== 'MICROSOFT_AUTH_EXPIRED');
 });
 
-test('Microsoft refresh preserves account selection or sign-out while the request is pending', async (t) => {
+test('Microsoft refresh preserves a selection change but a late rotated token cannot undo sign-out', async (t) => {
   for (const action of ['select', 'sign-out']) {
     await t.test(action, async (t) => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-refresh-selection-'));
@@ -97,11 +97,70 @@ test('Microsoft refresh preserves account selection or sign-out while the reques
       } finally {
         release();
       }
-      const refreshed = await refreshing;
-      assert.equal(refreshed.id, microsoftId);
-      assert.equal(refreshed.accessToken, 'minecraft-token');
-      assert.equal(refreshed.microsoftRefreshToken, 'new-refresh');
-      assert.equal((await accountStore.getState()).currentId, action === 'select' ? offlineId : null);
+      if (action === 'select') {
+        const refreshed = await refreshing;
+        assert.equal(refreshed.id, microsoftId);
+        assert.equal(refreshed.accessToken, 'minecraft-token');
+        assert.equal(refreshed.microsoftRefreshToken, 'new-refresh');
+        assert.equal((await accountStore.getState()).currentId, offlineId);
+      } else {
+        await assert.rejects(refreshing, { code: 'ACCOUNT_REFRESH_DISCARDED' });
+        const state = await accountStore.getState();
+        assert.equal(state.currentId, null);
+        assert.equal(state.accounts.find((entry) => entry.id === microsoftId).loginRequired, true);
+        await assert.rejects(accountStore.getAccount(microsoftId), /已退出登录.*重新登录/);
+        const persisted = await Promise.all([accountStore.filePath, `${accountStore.filePath}.bak`].map(async (file) => (
+          Buffer.from(await fs.readFile(file, 'utf8'), 'utf8').toString('utf8')
+        )));
+        assert.ok(persisted.every((text) => !text.includes('new-refresh') && !text.includes('minecraft-token')));
+      }
+    });
+  }
+});
+
+test('a late Microsoft refresh cannot resurrect a deleted account or overwrite a newer login', async (t) => {
+  for (const action of ['remove', 'new-login']) {
+    await t.test(action, async (t) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-refresh-race-'));
+      t.after(() => fs.rm(root, { recursive: true, force: true }));
+      const accountStore = new AccountStore(path.join(root, 'accounts.json'));
+      const offlineId = (await accountStore.addOffline('Steve')).currentId;
+      const profile = { uuid: '01234567-89ab-cdef-0123-456789abcdef', name: 'Player_01',
+        microsoftClientId: CLIENT_ID, accessToken: 'old-access', microsoftRefreshToken: 'old-refresh',
+        accessTokenExpiresAt: 0 };
+      const id = (await accountStore.upsertMicrosoft(profile)).currentId;
+      let entered, release;
+      const requested = new Promise((resolve) => { entered = resolve; });
+      const allowed = new Promise((resolve) => { release = resolve; });
+      const responses = [jsonResponse({ access_token: 'new-ms-token', refresh_token: 'late-refresh' }),
+        ...minecraftExchangeResponses()];
+      const manager = new MicrosoftAuthManager({ clientId: CLIENT_ID, accountStore,
+        fetchImpl: async (url) => {
+          if (url === TOKEN_ENDPOINT) { entered(); await allowed; }
+          return responses.shift();
+        } });
+      const refreshing = manager.ensureAccount(await accountStore.getCurrentAccount());
+      await requested;
+      try {
+        if (action === 'remove') await accountStore.remove(id);
+        else await accountStore.upsertMicrosoft({ ...profile, accessToken: 'newer-login-access',
+          microsoftRefreshToken: 'newer-login-refresh' });
+      } finally { release(); }
+      await assert.rejects(refreshing, { code: 'ACCOUNT_REFRESH_DISCARDED' });
+      const state = await accountStore.getState();
+      if (action === 'remove') {
+        assert.deepEqual(state.accounts.map((entry) => entry.id), [offlineId]);
+        assert.equal(await accountStore.getAccount(id), null);
+        for (const file of [accountStore.filePath, `${accountStore.filePath}.bak`]) {
+          assert.equal((await fs.readFile(file, 'utf8')).includes('new-refresh'), false);
+          assert.equal((await fs.readFile(file, 'utf8')).includes('minecraft-token'), false);
+        }
+      } else {
+        assert.equal(state.currentId, id);
+        const current = await accountStore.getAccount(id);
+        assert.equal(current.accessToken, 'newer-login-access');
+        assert.equal(current.microsoftRefreshToken, 'newer-login-refresh');
+      }
     });
   }
 });

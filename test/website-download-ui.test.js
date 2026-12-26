@@ -167,6 +167,33 @@ test('mirror-only ZIPs use the native installer for the GitHub link', async () =
   assert.match(h.element('#download-alternative').textContent, /exe/);
 });
 
+test('storage-only macOS installers use verified downloads without a GitHub link', async () => {
+  const macTargets = ['macOS-arm64', 'macOS-x64'];
+  const assets = macTargets.map(target => {
+    const archive = releaseAsset(target, { storage_only: true });
+    return { ...archive, browser_download_url: archive.object_storage_download_url };
+  });
+  const native = releaseAsset('Windows-x64', {}, '.exe');
+  const h = await harness({ release: { tag_name: tag, assets: [native, ...assets] } });
+  assert.equal(h.element('#download-alternative').href, githubUrl(native));
+  for (const [index, target] of macTargets.entries()) {
+    h.select(target);
+    const alternative = h.element('#download-alternative');
+    const button = h.element('#download-button');
+    assert.equal(alternative.hidden, true);
+    assert.equal(alternative.href, undefined);
+    assert.match(h.element('#download-status').textContent, /对象存储/);
+    assert.match(button.querySelector('#download-button-label').textContent, /ZIP/);
+    assert.equal(button.disabled, false);
+    const request = h.click();
+    await new Promise(setImmediate);
+    assert.equal(h.authorizations.at(-1).asset.name, assets[index].name);
+    assert.equal(h.downloadCalls.at(-1).asset.name, assets[index].name);
+    h.cancel();
+    await request.pending;
+  }
+});
+
 test('missing or disabled download configuration keeps the verified download button unavailable', async () => {
   const h = await harness({ config: { enabled: false, siteKey: null, action: 'download' } });
   const button = h.element('#download-button');

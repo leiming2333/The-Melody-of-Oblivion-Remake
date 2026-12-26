@@ -5,22 +5,27 @@ const path = require('node:path');
 const os = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createBackgroundGameLog } = require('../src/main/minecraft/background-game-log');
+const { gameLogRedaction } = require('../src/main/minecraft/game-log');
 const { BackgroundDiagnostics } = require('../src/main/background-diagnostics');
 
 test('isolated game logs flush split output and redact credentials before completing', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-background-log-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const log = await createBackgroundGameLog(root, 'fixture', { accessToken: 'game-secret' });
+  const log = await createBackgroundGameLog(root, 'fixture', {
+    name: 'Player_01', accessToken: 'game-secret', microsoftRefreshToken: 'refresh-never-for-logs'
+  });
   t.after(() => log.close('cleanup'));
   log.write('stdout', Buffer.from('Starting game game-'));
   log.write('stdout', Buffer.from('secret\n'));
-  log.write('stderr', Buffer.from('最后一行错误\n'));
+  log.write('stderr', Buffer.from('Setting user: Player_01\n最后一行错误\n'));
   await log.close('Exit 1');
   const text = await fs.readFile(log.filePath, 'utf8');
   assert.ok(!text.includes('game-secret'));
   assert.match(text, /\[REDACTED\]/);
   assert.match(text, /最后一行错误/);
   assert.match(text, /Exit 1/);
+  assert.equal(text.includes('Player_01'), false);
+  assert.match(text, /\[PLAYER\]/);
 });
 
 test('oversized pending game output remains bounded and retains later diagnostics', async (t) => {
@@ -35,6 +40,16 @@ test('oversized pending game output remains bounded and retains later diagnostic
   assert.ok(Buffer.byteLength(text) <= 2 * 1024 * 1024);
   assert.match(text, /Output omitted/);
   assert.match(text, /Final error/);
+});
+
+test('log redaction options omit refresh tokens while keeping launch secrets for exact-match masking', () => {
+  const options = gameLogRedaction({ name: 'Player_01', accessToken: 'access-value',
+    clientToken: 'client-value', microsoftRefreshToken: 'refresh-value', refreshToken: 'oauth-refresh-value' });
+  const serialized = JSON.stringify(options);
+  assert.equal(serialized.includes('refresh-value'), false);
+  assert.equal(serialized.includes('oauth-refresh-value'), false);
+  assert.equal(serialized.includes('access-value'), true);
+  assert.equal(serialized.includes('client-value'), true);
 });
 
 test('a crashed game log reports its failure without restarting into a different file or stopping other logs', async (t) => {

@@ -35,7 +35,7 @@ test('离线用户名校验限制为 3–16 位合法字符', () => {
   assert.throws(() => validateOfflineName('ab'), /3–16/);
 });
 
-test('signing out of Microsoft clears the active selection and retains the saved account', async (t) => {
+test('signing out of Microsoft clears the active selection, tokens and caches in primary and backup while retaining only the signed-out profile marker', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-microsoft-signout-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const store = new AccountStore(path.join(root, 'accounts.json'));
@@ -48,8 +48,26 @@ test('signing out of Microsoft clears the active selection and retains the saved
   assert.equal(signedOut.current, null);
   assert.equal(signedOut.currentId, null);
   assert.equal(signedOut.accounts.length, 1);
+  assert.equal(signedOut.accounts[0].loginRequired, true);
+  assert.match(signedOut.accounts[0].loginError, /已退出登录/);
+  assert.equal(signedOut.accounts[0].skinUrl, undefined);
   assert.equal((await store.getState()).current, null);
-  assert.equal((await store.getAccount(before.current.id)).microsoftRefreshToken, 'refresh');
+  await assert.rejects(store.getAccount(before.current.id), /已退出登录.*重新登录/);
+  for (const savedFile of [path.join(root, 'accounts.json'), path.join(root, 'accounts.json.bak')]) {
+    const saved = JSON.parse(await fs.readFile(savedFile, 'utf8'));
+    assert.equal(saved.accounts.length, 1);
+    assert.equal(saved.accounts[0].loginRequired, 'signed-out');
+    for (const field of ['accessToken', 'microsoftRefreshToken', 'accessTokenExpiresAt', 'skinUrl', 'xuid', 'clientId']) {
+      assert.equal(saved.accounts[0][field], undefined, `${path.basename(savedFile)} still contains ${field}`);
+    }
+  }
+  // A later login reuses the retained identity and clears the signed-out marker.
+  const loggedIn = await store.upsertMicrosoft({
+    uuid: before.current.uuid, name: before.current.name,
+    accessToken: 'new-access', microsoftRefreshToken: 'new-refresh'
+  });
+  assert.equal(loggedIn.current.loginRequired, undefined);
+  assert.equal((await store.getAccount(before.current.id)).microsoftRefreshToken, 'new-refresh');
 });
 
 test('refreshing Microsoft credentials preserves selection while an explicit login selects the account', async (t) => {
@@ -296,7 +314,7 @@ for (const type of ['microsoft', 'yggdrasil']) {
   });
 }
 
-test('安全存储不可用或旧明文凭据不会阻止离线账户操作', async (t) => {
+test('unavailable secure storage clears legacy plaintext from primary and backup without blocking offline accounts', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-unavailable-secrets-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const filePath = path.join(root, 'accounts.json');
@@ -308,19 +326,107 @@ test('安全存储不可用或旧明文凭据不会阻止离线账户操作', as
   await fs.writeFile(filePath, JSON.stringify({ currentId: account.id, accounts: [account] }));
   const store = new AccountStore(filePath, {
     secretCodec: {
-      decode: () => { throw new Error('Secure storage unavailable'); },
-      encode: () => { throw new Error('Secure storage unavailable'); }
+      decode: (value) => {
+        if (!value.startsWith('safe-storage:v1:')) {
+          throw Object.assign(new Error('legacy plaintext'), { code: 'ACCOUNT_CREDENTIAL_LEGACY_PLAINTEXT' });
+        }
+        throw Object.assign(new Error('Secure storage unavailable'), { code: 'ACCOUNT_SECRET_STORAGE_UNAVAILABLE' });
+      },
+      encode: () => { throw Object.assign(new Error('Secure storage unavailable'), { code: 'ACCOUNT_SECRET_STORAGE_UNAVAILABLE' }); }
     }
   });
 
-  assert.equal((await store.getState()).accounts.length, 1);
+  const stateAfterRead = await store.getState();
+  assert.equal(stateAfterRead.accounts.length, 1);
+  assert.equal(stateAfterRead.accounts[0].loginRequired, true);
+  assert.match(stateAfterRead.accounts[0].loginError, /旧版未加密.*已清除/);
+  assert.equal(stateAfterRead.accounts[0].accessToken, undefined);
+  await assert.rejects(store.getAccount(account.id), /已清除并退出登录.*重新登录/);
   const state = await store.addOffline('Steve');
   assert.equal(state.current.type, 'offline');
   assert.equal((await store.getCurrentAccount()).name, 'Steve');
-  const preserved = JSON.parse(await fs.readFile(filePath, 'utf8')).accounts[0];
-  assert.equal(preserved.accessToken, account.accessToken);
-  assert.equal(preserved.microsoftRefreshToken, account.microsoftRefreshToken);
+  for (const savedFile of [filePath, `${filePath}.bak`]) {
+    const text = await fs.readFile(savedFile, 'utf8');
+    assert.equal(text.includes('old-plaintext'), false);
+    assert.equal(text.includes('safe-storage:v1:lost-key'), false);
+    const preserved = JSON.parse(text).accounts.find((entry) => entry.id === account.id);
+    assert.equal(preserved.loginRequired, 'legacy-removed');
+    assert.equal(preserved.accessToken, undefined);
+    assert.equal(preserved.microsoftRefreshToken, undefined);
+  }
   assert.equal((await store.remove(account.id)).accounts.length, 1);
+  assert.equal((await fs.readFile(filePath, 'utf8')).includes('Player_01'), false);
+  assert.equal((await fs.readFile(`${filePath}.bak`, 'utf8')).includes('Player_01'), false);
+});
+
+test('legacy plaintext credentials are encrypted in place and rotated out of the backup when safe storage is available', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-legacy-migration-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const filePath = path.join(root, 'accounts.json');
+  const account = {
+    id: 'microsoft:old', type: 'microsoft', name: 'Player_01',
+    uuid: '01234567-89ab-cdef-0123-456789abcdef',
+    accessToken: 'legacy-access-plain', microsoftRefreshToken: 'legacy-refresh-plain',
+    skinUrl: 'https://textures.minecraft.net/texture/abcdef0123456789'
+  };
+  await fs.writeFile(filePath, JSON.stringify({ currentId: account.id, accounts: [account] }));
+  await fs.writeFile(`${filePath}.bak`, JSON.stringify({ currentId: account.id, accounts: [account] }));
+  const codec = {
+    encode: (value) => `vault:${Buffer.from(value).toString('base64')}`,
+    decode: (value) => {
+      if (!value.startsWith('vault:')) {
+        throw Object.assign(new Error('plaintext'), { code: 'ACCOUNT_CREDENTIAL_LEGACY_PLAINTEXT' });
+      }
+      return Buffer.from(value.slice('vault:'.length), 'base64').toString('utf8');
+    }
+  };
+  const store = new AccountStore(filePath, { secretCodec: codec });
+  const privateAccount = await store.getCurrentAccount();
+  assert.equal(privateAccount.accessToken, 'legacy-access-plain');
+  assert.equal(privateAccount.microsoftRefreshToken, 'legacy-refresh-plain');
+  for (const savedFile of [filePath, `${filePath}.bak`]) {
+    const text = await fs.readFile(savedFile, 'utf8');
+    assert.equal(text.includes('legacy-access-plain'), false);
+    assert.equal(text.includes('legacy-refresh-plain'), false);
+    const saved = JSON.parse(text).accounts[0];
+    assert.equal(saved.accessToken, `vault:${Buffer.from('legacy-access-plain').toString('base64')}`);
+    assert.equal(saved.microsoftRefreshToken, `vault:${Buffer.from('legacy-refresh-plain').toString('base64')}`);
+  }
+  // A second read is idempotent and the unrelated write does not double-wrap ciphertext.
+  await store.addOffline('Steve');
+  assert.equal((await store.getAccount(account.id)).accessToken, 'legacy-access-plain');
+  assert.equal(JSON.parse(await fs.readFile(filePath, 'utf8')).accounts[0].accessToken,
+    `vault:${Buffer.from('legacy-access-plain').toString('base64')}`);
+});
+
+test('revoking an online account keeps a valid sanitized backup that cannot restore its tokens', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-account-revoke-backup-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const filePath = path.join(root, 'accounts.json');
+  const codec = {
+    encode: (value) => `vault:${Buffer.from(value).toString('base64')}`,
+    decode: (value) => Buffer.from(value.slice('vault:'.length), 'base64').toString('utf8')
+  };
+  const store = new AccountStore(filePath, { secretCodec: codec });
+  const account = { uuid: '01234567-89ab-cdef-0123-456789abcdef', name: 'Player_01',
+    accessToken: 'secret-access', microsoftRefreshToken: 'secret-refresh' };
+  const id = (await store.upsertMicrosoft(account)).currentId;
+  await store.addOffline('Steve');
+  const revoked = await store.remove(id);
+  assert.deepEqual(revoked.accounts.map((entry) => entry.name), ['Steve']);
+  const backups = [filePath, `${filePath}.bak`];
+  for (const savedFile of backups) {
+    const text = await fs.readFile(savedFile, 'utf8');
+    assert.equal(text.includes('Player_01'), false, path.basename(savedFile));
+    assert.equal(text.includes(Buffer.from('secret-access').toString('base64')), false);
+    assert.equal(text.includes(Buffer.from('secret-refresh').toString('base64')), false);
+    assert.equal(JSON.parse(text).accounts.length, 1);
+  }
+  // Losing the primary falls back to the sanitized valid backup, not the deleted account.
+  await fs.writeFile(filePath, '{broken');
+  const recovered = await new AccountStore(filePath, { secretCodec: codec }).getState();
+  assert.deepEqual(recovered.accounts.map((entry) => entry.name), ['Steve']);
+  assert.equal(JSON.stringify(recovered).includes('secret-access'), false);
 });
 
 test('账户文件替换失败时保留现有账户', async (t) => {

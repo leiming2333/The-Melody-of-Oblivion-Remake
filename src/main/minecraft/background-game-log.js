@@ -1,9 +1,13 @@
 const path = require('node:path');
 const { ModuleProcess } = require('../module-process');
+const { gameLogRedaction } = require('./game-log');
 
 async function createBackgroundGameLog(gameDirectory, profileId, account) {
   const client = new ModuleProcess({ moduleName: 'game-log',
-    modulePath: path.join(__dirname, '../worker-modules/game-log.js'), options: { gameDirectory, profileId, account } });
+    modulePath: path.join(__dirname, '../worker-modules/game-log.js'), options: { gameDirectory, profileId,
+      // The log writer needs only the access/client values present in launched
+      // game output; long-lived refresh tokens must not cross this boundary.
+      redaction: gameLogRedaction(account) } });
   let filePath;
   try { filePath = await client.invoke('getPath'); }
   catch (error) { await client.dispose(); throw error; }

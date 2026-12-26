@@ -282,16 +282,17 @@ const r2Archive = { name: archiveName, size: 200, digest: archiveDigest,
   object_storage_download_url: `${mirrorBase}${mirrorPath}`, object_storage_verified: true };
 
 async function archiveRelease({ blob, storage, mirrorTag = archiveTag, useSignature = false, alterManifest,
-  alterGitHubAsset, alterSignature, githubHasArchive = false } = {}) {
+  alterGitHubAsset, alterSignature, githubHasArchive = false, name = archiveName, wrapper = true } = {}) {
   const officialNative = { ...asset, browser_download_url: asset.browser_download_url.replace('v1.6.5/launcher.exe', `${archiveTag}/${asset.name}`) };
   const manifest = { schemaVersion: 2, tag: archiveTag, version: archiveTag.slice(1), assets: [
-    { name: asset.name, size: asset.size, sha256: asset.digest.slice(7) },
-    { name: archiveName, size: 200, sha256: archiveDigest.slice(7), archiveOf: asset.name }
+    ...(wrapper ? [{ name: asset.name, size: asset.size, sha256: asset.digest.slice(7) }] : []),
+    { name, size: 200, sha256: archiveDigest.slice(7), ...(wrapper ? { archiveOf: asset.name } : {}) }
   ] };
   const manifestText = JSON.stringify(manifest);
   const manifestAsset = { name: 'release-manifest.json', size: Buffer.byteLength(manifestText), browser_download_url: manifestUrl };
-  const github = { tag_name: archiveTag, assets: [officialNative, manifestAsset] };
-  if (githubHasArchive) github.assets.push({ ...blobArchive, browser_download_url: manifestUrl.replace('release-manifest.json', archiveName) });
+  const github = { tag_name: archiveTag, assets: [...(wrapper ? [officialNative] : []), manifestAsset] };
+  if (githubHasArchive) github.assets.push({ name, size: 200, digest: archiveDigest,
+    browser_download_url: manifestUrl.replace('release-manifest.json', name) });
   const sha256 = createHash('sha256').update(manifestText).digest('hex');
   let signatureText;
   let trustedKeys;
@@ -321,8 +322,8 @@ async function archiveRelease({ blob, storage, mirrorTag = archiveTag, useSignat
     readObjectStorageRelease: async () => storage && ({ tag_name: mirrorTag, assets: storage })
   })({}, result);
   assert.equal(result.code, 200);
-  assert.deepEqual(result.body.assets[0], officialNative);
-  return { archive: result.body.assets.find(entry => entry.name === archiveName), requests };
+  assert.deepEqual(result.body.assets[0], wrapper ? officialNative : manifestAsset);
+  return { archive: result.body.assets.find(entry => entry.name === name), requests };
 }
 
 test('the latest release exposes verified mirror-only ZIPs with their official native fallback', async () => {
@@ -360,4 +361,22 @@ test('the latest release skips mirror-only ZIPs unless manifest, bytes, tag and 
   const existing = await archiveRelease({ blob: [blobArchive], githubHasArchive: true });
   assert.equal(existing.archive.archive_of, undefined);
   assert.equal(existing.requests.includes(manifestUrl), false);
+});
+
+test('both macOS installers can be discovered from storage without a GitHub download', async () => {
+  for (const arch of ['arm64', 'x64']) {
+    const name = `The-Melody-of-Oblivion-Remake-macOS-${arch}.zip`;
+    const options = { name, wrapper: false, useSignature: true };
+    const blob = { ...blobArchive, name, browser_download_url: blobArchive.browser_download_url.replace(archiveName, name) };
+    const storage = { ...r2Archive, name, object_storage_download_url: r2Archive.object_storage_download_url.replace(archiveName, name) };
+    const macBlob = await archiveRelease({ ...options, blob: [blob] });
+    assert.deepEqual(macBlob.archive, { ...blob, storage_only: true });
+    const macR2 = await archiveRelease({ ...options, storage: [storage] });
+    assert.deepEqual(macR2.archive, { ...storage, browser_download_url: storage.object_storage_download_url, storage_only: true });
+    assert.equal((await archiveRelease({ ...options, storage: [{ ...storage, size: 201 }] })).archive, undefined);
+    assert.equal((await archiveRelease({ ...options, storage: [storage], mirrorTag: 'v2.3.5' })).archive, undefined);
+    const historical = await archiveRelease({ ...options, storage: [storage], githubHasArchive: true });
+    assert.equal(historical.archive.storage_only, undefined);
+    assert.equal(historical.requests.includes(manifestUrl), false);
+  }
 });

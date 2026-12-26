@@ -8,8 +8,8 @@ class BackgroundAccounts {
       modulePath: path.join(__dirname, '../worker-modules/accounts.js'), options: { filePath },
       handlers: { encode: (value) => secretCodec.encode(value), decode: (value) => secretCodec.decode(value) } });
     for (const method of ['prepare', 'getState', 'getCurrentAccount', 'getAccount', 'read', 'addOffline',
-      'upsertMicrosoft', 'upsertYggdrasil', 'updateYggdrasilTexture', 'select', 'setSkinModel', 'renameAccount',
-      'remove', 'signOut']) this[method] = (...args) => this.process.invoke(method, args);
+      'upsertMicrosoft', 'upsertYggdrasil', 'refreshMicrosoft', 'refreshYggdrasil', 'updateYggdrasilTexture',
+      'select', 'setSkinModel', 'renameAccount', 'remove', 'signOut']) this[method] = (...args) => this.process.invoke(method, args);
     this.skinProcess = new ModuleProcess({ moduleName: 'account-skins',
       modulePath: path.join(__dirname, '../worker-modules/account-skins.js'), handlers: {
         getAccount: (id) => this.getAccount(id),
@@ -23,7 +23,8 @@ class BackgroundAccounts {
 class BackgroundAccountAuth {
   constructor({ provider, clientId, getClientId, getAccountStore }) {
     this.getClientId = getClientId;
-    const methods = ['upsertMicrosoft', 'upsertYggdrasil', 'updateYggdrasilTexture', 'getAccount', 'read'];
+    const methods = ['upsertMicrosoft', 'upsertYggdrasil', 'refreshMicrosoft', 'refreshYggdrasil',
+      'updateYggdrasilTexture', 'getAccount', 'read'];
     this.process = new ModuleProcess({ moduleName: `account-${provider}`,
       modulePath: path.join(__dirname, '../worker-modules/account-auth.js'), options: { provider, clientId },
       handlers: Object.fromEntries(methods.map((method) => [method, (...args) => getAccountStore()[method](...args)])) });

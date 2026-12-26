@@ -9,7 +9,8 @@ function createModule({ options, callMain }) {
   let prepared;
   const prepare = () => prepared ??= prepareStore(store).catch((error) => { prepared = undefined; throw error; });
   const methods = ['getState', 'getCurrentAccount', 'getAccount', 'read', 'addOffline', 'upsertMicrosoft',
-    'upsertYggdrasil', 'select', 'setSkinModel', 'renameAccount', 'remove', 'signOut', 'updateYggdrasilTexture', 'updateSkin'];
+    'upsertYggdrasil', 'refreshMicrosoft', 'refreshYggdrasil', 'select', 'setSkinModel', 'renameAccount',
+    'remove', 'signOut', 'updateYggdrasilTexture', 'updateSkin'];
   const result = { prepare };
   for (const method of methods) result[method] = async (...args) => {
     args.pop(); // Request context belongs to the transport, not the store API.

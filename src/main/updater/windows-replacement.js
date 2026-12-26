@@ -31,8 +31,9 @@ Start-Process -FilePath $destination -WindowStyle Hidden
 
 function replacementScript(source, destination, parentPid = process.pid, {
   backupPath = `${destination}.old`, journalPath = null, transactionId = null, ready = false,
-  rollback = false, launchArguments = [], readyPath = null, cancelPath = null
+  rollback = false, launchArguments = [], readyPath = null, cancelPath = null, expectedSha256 = null
 } = {}) {
+  if (expectedSha256 !== null && !/^[a-f\d]{64}$/i.test(expectedSha256)) throw new Error('Expected update SHA-256 is invalid');
   const launch = `Start-Process -FilePath $destination -WindowStyle Hidden${launchArguments.length ? ` -ArgumentList @(${launchArguments.map(literal).join(', ')})` : ''}`;
   return `
 $ErrorActionPreference = 'Stop'
@@ -41,6 +42,7 @@ $destination = ${literal(destination)}
 $backup = ${literal(backupPath)}
 $journal = ${journalPath ? literal(journalPath) : '$null'}
 $transactionId = ${transactionId ? literal(transactionId) : '$null'}
+$expectedSha256 = ${expectedSha256 ? literal(expectedSha256.toLowerCase()) : '$null'}
 function Save-Phase([string]$phase, [string]$message = '') {
   if (-not $journal) { return }
   $report = Get-Content -LiteralPath $journal -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -55,6 +57,9 @@ function Save-Phase([string]$phase, [string]$message = '') {
   } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Verified update file is missing' }
+if ($expectedSha256 -and (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedSha256) {
+  throw 'Verified update file changed before the installer helper started'
+}
 Save-Phase 'prepared'
 ${readyPath ? `[IO.File]::WriteAllText(${literal(readyPath)}, 'MELODY_UPDATE_READY')` : ready ? "[Console]::WriteLine('MELODY_UPDATE_READY'); [Console]::Out.Flush()" : ''}
 ${waitForExitScript(parentPid, cancelPath)}
@@ -63,6 +68,9 @@ $replaced = $false
 try { Save-Phase 'applying' } catch { ${launch}; throw }
 while ([DateTime]::UtcNow -lt $deadline) {
   try {
+    if ($expectedSha256 -and (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedSha256) {
+      throw 'Verified update file changed before replacement'
+    }
     if (Test-Path -LiteralPath $destination) {
       if (Test-Path -LiteralPath $backup) { throw 'Refusing to overwrite an existing recovery backup' }
       # Same-volume ReplaceFile preserves an executable at the original pathname.

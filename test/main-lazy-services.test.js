@@ -158,6 +158,7 @@ test('main creates a window with all IPC registered before loading business serv
         super();
         this.webContents = new EventEmitter();
         this.webContents.getURL = () => '';
+        this.webContents.setWindowOpenHandler = () => {};
         created = true;
         assert.ok(options.icon.endsWith(expectedIcon));
         assert.equal(processAppId, isWindows ? appId : undefined);
@@ -215,6 +216,7 @@ test('startup IPC waits for the visible preparation page, preserves failures, an
     class BrowserWindow extends EventEmitter {
       constructor() {
         super(); window = this; this.webContents = new EventEmitter();
+        this.webContents.setWindowOpenHandler = () => {};
         Object.assign(this.webContents, { mainFrame: { url: expectedUrl }, getURL: () => expectedUrl,
           isDestroyed: () => false, send: (name, value) => messages.push({ name, value }) });
         this.setIcon = () => {}; this.show = () => this.emit('show');

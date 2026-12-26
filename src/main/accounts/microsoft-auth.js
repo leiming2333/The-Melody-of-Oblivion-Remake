@@ -413,7 +413,23 @@ class MicrosoftAuthManager {
       refreshToken: tokenResult.payload.refresh_token ?? account.microsoftRefreshToken,
       fetchImpl: this.fetchImpl
     });
-    await this.accountStore.upsertMicrosoft(refreshed, { select: false });
+    let updated;
+    if (typeof this.accountStore.refreshMicrosoft === 'function') {
+      updated = await this.accountStore.refreshMicrosoft(refreshed, {
+        expectedAccessToken: account.accessToken,
+        expectedRefreshToken: account.microsoftRefreshToken
+      });
+    } else {
+      // Compatibility for injected stores: the production AccountStore always
+      // provides the compare-and-swap refresh operation above.
+      await this.accountStore.upsertMicrosoft(refreshed, { select: false });
+      updated = true;
+    }
+    if (!updated) {
+      throw Object.assign(new Error('登录状态已在其他操作中退出或更新，本次刷新结果已丢弃，请重新登录'), {
+        code: 'ACCOUNT_REFRESH_DISCARDED'
+      });
+    }
     return this.accountStore.getAccount(refreshed.id);
   }
 

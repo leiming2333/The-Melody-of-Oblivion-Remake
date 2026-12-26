@@ -241,6 +241,61 @@ test('an optional LittleSkin texture response cannot overwrite newer tokens or r
   }
 });
 
+test('a late LittleSkin refresh cannot resurrect a signed-out/removed account or overwrite a newer authorization', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { AccountStore } = require('../src/main/accounts/account-store');
+  for (const action of ['sign-out', 'remove', 'newer-login']) {
+    await t.test(action, async (t) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-yggdrasil-refresh-race-'));
+      t.after(() => fs.rm(root, { recursive: true, force: true }));
+      const store = new AccountStore(path.join(root, 'accounts.json'));
+      const credentials = { name: 'Player_01', uuid: '01234567-89ab-cdef-0123-456789abcdef',
+        accessToken: 'old-token', clientToken: 'old-client' };
+      const id = (await store.upsertYggdrasil(credentials)).currentId;
+      let entered, release;
+      const requested = new Promise((resolve) => { entered = resolve; });
+      const allowed = new Promise((resolve) => { release = resolve; });
+      const manager = new YggdrasilAuthManager({ accountStore: store, fetchImpl: async (url) => {
+        if (url.endsWith('/validate')) return jsonResponse({}, 403);
+        if (url.endsWith('/authserver/refresh')) {
+          entered();
+          await allowed;
+          return jsonResponse({ accessToken: 'late-token', clientToken: 'late-client',
+            selectedProfile: { id: credentials.uuid.replaceAll('-', ''), name: credentials.name } });
+        }
+        return profileResponse();
+      } });
+      const refreshing = manager.ensureAccount(await store.getAccount(id));
+      await requested;
+      try {
+        if (action === 'sign-out') await store.signOut(id);
+        else if (action === 'remove') await store.remove(id);
+        else await store.upsertYggdrasil({ ...credentials, accessToken: 'newer-token', clientToken: 'newer-client' });
+      } finally { release(); }
+      await assert.rejects(refreshing, { code: 'ACCOUNT_REFRESH_DISCARDED' });
+      if (action === 'sign-out') {
+        assert.equal((await store.getState()).accounts[0].loginRequired, true);
+        await assert.rejects(store.getAccount(id), /已退出登录.*重新登录/);
+      } else if (action === 'remove') {
+        assert.equal(await store.getAccount(id), null);
+      } else {
+        const current = await store.getAccount(id);
+        assert.equal(current.accessToken, 'newer-token');
+        assert.equal(current.clientToken, 'newer-client');
+      }
+      if (action !== 'newer-login') {
+        for (const file of [store.filePath, `${store.filePath}.bak`]) {
+          const saved = await fs.readFile(file, 'utf8');
+          assert.equal(saved.includes('late-token'), false);
+          assert.equal(saved.includes('late-client'), false);
+        }
+      }
+    });
+  }
+});
+
 test('LittleSkin response-body failures retain network and JSON error classification', async () => {
   for (const [failure, code] of [
     [new TypeError('synthetic body connection reset'), 'NETWORK_ERROR'],

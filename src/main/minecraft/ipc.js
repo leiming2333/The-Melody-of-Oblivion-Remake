@@ -124,6 +124,10 @@ function registerMinecraftIpc({
       recoveryOwners.clear();
       currentBinding = { directory, services, config, requests: 0 };
       disposeIfUnused(previous);
+      // 启动器自用的缓存/实例/运行时目录默认隐藏，避免和存档、mods 混在一起。
+      // 这是显示层优化，失败不能影响目录绑定与后续安装。
+      void require('./hidden-directories').hideLauncherInternalDirectories(directory)
+        .catch(() => {});
     }
     const binding = currentBinding;
     request.binding = binding;
@@ -285,6 +289,22 @@ function registerMinecraftIpc({
       return services.modpackManager.inspect(filePath, { signal });
     }, options)
   ));
+
+  handleTask('minecraft:choose-modpack', async (scope, event, options = {}) => {
+    if (!dialog) throw createTaskError('FILE_DIALOG_UNAVAILABLE', '文件选择服务不可用', { retryable: false });
+    const selection = await dialog.showOpenDialog(BrowserWindow?.fromWebContents?.(event.sender), {
+      title: '选择整合包文件', properties: ['openFile'],
+      filters: [{ name: 'Minecraft 整合包', extensions: ['mrpack', 'zip'] }]
+    });
+    if (selection.canceled || !selection.filePaths?.length) return { canceled: true };
+    const filePath = selection.filePaths[0];
+    if (!/\.(?:mrpack|zip)$/i.test(filePath)) {
+      throw createTaskError('MODPACK_ARCHIVE_INVALID', '请选择 .mrpack 或 .zip 整合包', { retryable: false });
+    }
+    const { services } = await applyDownloadSettings(scope);
+    const info = await services.modpackManager.inspect(filePath, { signal: options.signal });
+    return { canceled: false, filePath, info };
+  });
 
   handleTask('minecraft:get-modpack-recovery', async (scope, event) => {
     const { services, binding } = await applyDownloadSettings(scope);
@@ -533,7 +553,15 @@ function registerMinecraftIpc({
       }
       if (currentAccount?.type === 'yggdrasil') {
         const yggdrasilAuth = getYggdrasilAuth();
-        if (yggdrasilAuth) currentAccount = await yggdrasilAuth.ensureAccount(currentAccount);
+        if (yggdrasilAuth) {
+          try {
+            currentAccount = await yggdrasilAuth.ensureAccount(currentAccount);
+          } catch (error) {
+            if (error.code !== 'YGGDRASIL_AUTH_EXPIRED') throw error;
+            await accountStore.signOut(currentAccount.id);
+            throw createTaskError('YGGDRASIL_AUTH_EXPIRED', 'LittleSkin 登录已过期，已退出当前账户并清除登录凭据，请重新登录');
+          }
+        }
       }
       if (taskGroupBusy('installation')) throw new Error('请先等待下载完成或取消下载，再启动游戏');
       const { resolveLaunchTarget, profileGameDirectory } = require('./launch-target');

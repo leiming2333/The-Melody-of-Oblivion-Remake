@@ -229,14 +229,17 @@ test('platform signing enforcement checks Windows certificates and all macOS not
   assert.deepEqual(platformSigningArguments('win32', {}), []);
   assert.deepEqual(platformSigningArguments('linux', { MELODY_REQUIRE_CODE_SIGNING: 'true' }), []);
   assert.throws(() => platformSigningArguments('win32', { MELODY_REQUIRE_CODE_SIGNING: 'true' }), /CSC_LINK/);
-  assert.deepEqual(platformSigningArguments('win32', { MELODY_REQUIRE_CODE_SIGNING: 'true', CSC_LINK: 'certificate.pfx' }), ['--config.forceCodeSigning=true']);
-  const mac = { MELODY_REQUIRE_CODE_SIGNING: 'true', CSC_LINK: 'certificate.p12',
+  assert.throws(() => platformSigningArguments('win32', { MELODY_REQUIRE_CODE_SIGNING: 'true', CSC_LINK: 'certificate.pfx' }), /CSC_KEY_PASSWORD/);
+  assert.deepEqual(platformSigningArguments('win32', { MELODY_REQUIRE_CODE_SIGNING: 'true', CSC_LINK: 'certificate.pfx',
+    CSC_KEY_PASSWORD: 'fixture-password' }), ['--config.forceCodeSigning=true']);
+  const mac = { MELODY_REQUIRE_CODE_SIGNING: 'true', CSC_LINK: 'certificate.p12', CSC_KEY_PASSWORD: 'fixture-password',
     APPLE_ID: 'developer@example.test', APPLE_APP_SPECIFIC_PASSWORD: 'fixture', APPLE_TEAM_ID: 'TEAM12345' };
   for (const name of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
     const missing = { ...mac };
     delete missing[name];
     assert.throws(() => platformSigningArguments('darwin', missing), /notarization credentials/);
   }
+  assert.throws(() => platformSigningArguments('darwin', { ...mac, CSC_KEY_PASSWORD: '' }), /CSC_KEY_PASSWORD/);
   assert.deepEqual(platformSigningArguments('darwin', mac), ['--config.forceCodeSigning=true']);
 });
 

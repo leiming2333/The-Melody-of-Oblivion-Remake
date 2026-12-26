@@ -22,10 +22,14 @@ export function createModpackUi(context) {
         const reason = file.reason === 'metadata-unavailable' ? '等待文件信息'
           : file.reason === 'restricted' ? '需要手动下载' : '下载未完成';
         label.textContent = `${file.fileName ?? `项目 ${file.projectId} · 文件 ${file.fileId}`} · ${reason}`;
+        const labelId = `modpackMissingLabel-${file.projectId}-${file.fileId}`;
+        label.id = labelId;
         row.append(label);
         if (file.officialUrl) {
           const link = document.createElement('button');
           link.type = 'button'; link.className = 'secondary-dialog-button'; link.textContent = '官方页面';
+          link.setAttribute('aria-label', `打开 ${file.fileName ?? `项目 ${file.projectId} · 文件 ${file.fileId}`} 官方页面`);
+          link.setAttribute('aria-describedby', labelId);
           link.addEventListener('click', () => {
             void context.openExternal?.(file.officialUrl)?.catch((error) => context.showProblem?.(error));
           });
@@ -33,6 +37,8 @@ export function createModpackUi(context) {
         }
         const select = document.createElement('button');
         select.type = 'button'; select.className = 'secondary-dialog-button'; select.textContent = '选择文件';
+        select.setAttribute('aria-label', `选择 ${file.fileName ?? `项目 ${file.projectId} · 文件 ${file.fileId}`} 的本地文件`);
+        select.setAttribute('aria-describedby', labelId);
         select.disabled = active || !file.canImport;
         if (!file.canImport) select.title = '先重新查询文件信息与摘要，再选择本地文件';
         select.addEventListener('click', () => { void selectFile(file); });
@@ -75,6 +81,8 @@ export function createModpackUi(context) {
     if (restored) showToast(`已恢复 ${result.name} 的补齐会话`);
     else showToast('安装已暂停，已校验的文件会保留');
     context.openTask?.();
+    elements.recoveryPanel?.scrollIntoView?.({ block: 'nearest' });
+    (elements.missingFiles?.querySelector?.('button:not([disabled])') ?? elements.resumeButton)?.focus?.();
   }
 
   async function outcome(result) {
@@ -143,7 +151,11 @@ export function createModpackUi(context) {
   }
 
   async function retry() {
-    if (!sourcePath || installTask.isActive()) return;
+    if (installTask.isActive()) return;
+    if (!sourcePath) {
+      await chooseAndInstall();
+      return;
+    }
     const taskId = begin(`正在重试 ${sourceName}`);
     try { await outcome(await minecraft.installModpack(sourcePath, { ...selectedOptions, taskId })); }
     catch (error) { reportFailure(error, retry); }
@@ -203,7 +215,24 @@ export function createModpackUi(context) {
 
   elements.resumeButton?.addEventListener('click', () => { void resume(); });
   elements.discardButton?.addEventListener('click', () => { void discard(); });
-  return { install, retry, resume, selectFile, discard, directoryChanged, restore };
+  async function chooseAndInstall() {
+    if (installTask.isActive()) {
+      showToast('请先等待当前安装任务完成或取消'); return;
+    }
+    if (!minecraft?.chooseModpack) {
+      showToast('当前环境无法打开文件选择器，请改用拖放整合包');
+      return;
+    }
+    try {
+      const selection = await minecraft.chooseModpack();
+      if (!selection?.canceled && selection.filePath) await install(selection.filePath);
+    } catch (error) {
+      if (error?.code === 'TASK_CANCELLED') return;
+      reportFailure(error, retry);
+    }
+  }
+
+  return { install, chooseAndInstall, retry, resume, selectFile, discard, directoryChanged, restore };
 }
 
 export async function installDroppedModpack(context, filePath) {

@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { MinecraftLoaderManager, loaderArtifact, loaderProfileCandidates, neoForgeLoaderVersions,
-  isNeoForgeUnsupportedGameVersion } = require('../src/main/minecraft/loader-manager');
+  isNeoForgeUnsupportedGameVersion, LOADER_METADATA_TIMEOUT_MS } = require('../src/main/minecraft/loader-manager');
 const { ensureLauncherProfiles, fetchTrustedInstallerChecksum } = require('../src/main/minecraft/installer-support');
 const { ManagedJavaRuntime } = require('../src/main/minecraft/managed-java-runtime');
 const { findJavaExecutable } = require('../src/main/minecraft/java-runtime');
@@ -33,7 +33,7 @@ for (const preference of ['auto', 'official']) {
     const pending = manager.fetchMetadata([{ url: 'https://example.test/metadata', source: { id: 'official' } }], (response) => response.json());
     const rejected = assert.rejects(pending);
     await started;
-    t.mock.timers.tick(10001);
+    t.mock.timers.tick(LOADER_METADATA_TIMEOUT_MS + 1);
     await rejected;
   });
 }
@@ -290,29 +290,35 @@ async function installerFixture(t, {
 }
 
 for (const downloadPreference of ['auto', 'bmclapi']) {
-  test(`NeoForge ${downloadPreference} installs from the mirror without requesting official checksums`, async (t) => {
+  test(`NeoForge ${downloadPreference} requires the official checksum before installing from the mirror`, async (t) => {
     const fixture = await installerFixture(t, { loaderType: 'neoforge', downloadPreference, managed: true });
+    const officialUrl = loaderArtifact('neoforge', fixture.request.gameVersion, fixture.request.loaderVersion).officialUrl;
     const requested = [];
     const ranges = [];
     t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
       const value = String(url);
       requested.push(value);
+      if (value === `${officialUrl}.sha256`) {
+        return new Response(crypto.createHash('sha256').update(fixture.installerContents).digest('hex'));
+      }
       ranges.push(headers.Range);
       assert.equal(new URL(value).hostname, 'bmclapi2.bangbang93.com', 'an unreachable official host is not needed');
-      assert.ok(value.endsWith('-installer.jar'), 'no remote checksum sidecar is requested');
+      assert.ok(value.endsWith('-installer.jar'));
       return new Response(fixture.installerContents);
     });
     const result = await fixture.manager.installLoader(fixture.request);
     assert.equal(result.profileId, fixture.profileId);
-    assert.equal(requested.length, 2, 'one size probe and one archive download when Range is unsupported');
+    assert.equal(result.verification, 'official-checksum');
+    assert.deepEqual(requested[0], `${officialUrl}.sha256`, 'the official checksum is required first');
+    assert.equal(requested.length, 3, 'official checksum, one size probe and one archive download when Range is unsupported');
     assert.deepEqual(ranges, ['bytes=0-0', undefined]);
     assert.deepEqual(fixture.installerExecutables, [fixture.managedExecutable]);
   });
 }
 
-test('a failed mirror installer download fetches an official checksum before falling back to official bytes', async (t) => {
+test('failed mirror installer downloads keep the verified official checksum and fall back to official bytes', async (t) => {
   const fixture = await installerFixture(t, { loaderType: 'neoforge', downloadPreference: 'auto', managed: true });
-  const officialUrl = loaderArtifact('neoforge', fixture.request.gameVersion, fixture.request.loaderVersion).officialUrl;
+  const officialUrl = loaderArtifact(fixture.request.loaderType, fixture.request.gameVersion, fixture.request.loaderVersion).officialUrl;
   const requested = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
     const value = String(url);
@@ -328,22 +334,26 @@ test('a failed mirror installer download fetches an official checksum before fal
   });
   const result = await fixture.manager.installLoader(fixture.request);
   assert.equal(result.profileId, fixture.profileId);
-  assert.equal(new URL(requested[0]).hostname, 'bmclapi2.bangbang93.com');
+  assert.equal(requested[0], `${officialUrl}.sha256`);
+  assert.equal(new URL(requested[1]).hostname, 'bmclapi2.bangbang93.com');
   const cdnAttempt = requested.findIndex(url => new URL(url).hostname === 'neoforged.forgecdn.net');
-  assert.ok(cdnAttempt > 0 && cdnAttempt < requested.indexOf(`${officialUrl}.sha256`));
-  assert.ok(requested.indexOf(`${officialUrl}.sha256`) > 0);
-  assert.ok(requested.indexOf(officialUrl) > requested.indexOf(`${officialUrl}.sha256`));
+  assert.ok(cdnAttempt > 0);
+  assert.ok(cdnAttempt < requested.indexOf(officialUrl));
+  assert.ok(requested.indexOf(officialUrl) > cdnAttempt);
   assert.deepEqual(fixture.installerExecutables, [fixture.managedExecutable]);
 });
 
-test('mirror installation downloads a fresh archive instead of trusting a nonempty old installer cache', async (t) => {
+test('mirror installation replaces a nonempty old installer cache that fails the official checksum', async (t) => {
   const fixture = await installerFixture(t, { downloadPreference: 'bmclapi', managed: true });
+  const officialUrl = loaderArtifact(fixture.request.loaderType, fixture.request.gameVersion, fixture.request.loaderVersion).officialUrl;
+  const digest = crypto.createHash('sha256').update(fixture.installerContents).digest('hex');
   const oldContents = zip([['install_profile.json', JSON.stringify({ libraries: [], oldCache: true })]]);
   await fs.mkdir(path.dirname(fixture.installerPath), { recursive: true });
   await fs.writeFile(fixture.installerPath, oldContents);
   const requested = [];
   const ranges = [];
   t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    if (String(url) === `${officialUrl}.sha256`) return new Response(digest);
     requested.push(String(url));
     ranges.push(headers.Range);
     assert.equal(new URL(url).hostname, 'bmclapi2.bangbang93.com');
@@ -371,13 +381,14 @@ for (const [label, contents] of [
       return new Response(contents);
     });
     await assert.rejects(fixture.manager.installLoader(fixture.request));
-    assert.equal(new URL(requested[0]).hostname, 'bmclapi2.bangbang93.com');
+    assert.ok(requested[0].endsWith('.sha256'), 'the official checksum is fetched before mirror bytes');
+    assert.ok(requested.slice(1).every(value => value.startsWith('https://bmclapi2.bangbang93.com/')));
     assert.deepEqual(fixture.installerExecutables, []);
     await assert.rejects(fs.access(path.join(fixture.gameDirectory, 'versions', fixture.profileId, '.melody-installed.json')), { code: 'ENOENT' });
   });
 }
 
-test('a mirror installer changed during Java detection fails its final local SHA-256 check', async (t) => {
+test('a mirror installer changed during Java detection fails its final official SHA-256 check', async (t) => {
   const fixture = await installerFixture(t, { downloadPreference: 'auto', managed: true });
   const originalResolve = fixture.manager.javaRuntime.resolve.bind(fixture.manager.javaRuntime);
   fixture.manager.javaRuntime.resolve = async (...args) => {
@@ -386,20 +397,24 @@ test('a mirror installer changed during Java detection fails its final local SHA
     return result;
   };
   await assert.rejects(fixture.manager.installLoader(fixture.request), { code: 'CHECKSUM_MISMATCH' });
-  assert.ok(fixture.fetchRequests.every(url => !url.endsWith('.sha256') && !url.endsWith('.sha1')));
+  assert.equal(fixture.fetchRequests.filter(url => url.endsWith('.sha256')).length, 1,
+    'the installer was downloaded only after obtaining the official SHA-256');
   assert.deepEqual(fixture.installerExecutables, []);
   await assert.rejects(fs.access(fixture.installerPath), { code: 'ENOENT' });
 });
 
 test('cancelling a mirror installer download stops without falling back to official requests', async (t) => {
   const fixture = await installerFixture(t, { downloadPreference: 'auto', managed: true });
+  const officialUrl = loaderArtifact(fixture.request.loaderType, fixture.request.gameVersion, fixture.request.loaderVersion).officialUrl;
   const controller = new AbortController();
   const requested = [];
   let downloading;
   const started = new Promise(resolve => { downloading = resolve; });
   t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
-    requested.push(String(url));
-    assert.equal(new URL(url).hostname, 'bmclapi2.bangbang93.com');
+    const value = String(url);
+    if (value === `${officialUrl}.sha256`) return new Response('a'.repeat(64));
+    requested.push(value);
+    assert.equal(new URL(value).hostname, 'bmclapi2.bangbang93.com');
     downloading();
     return new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });

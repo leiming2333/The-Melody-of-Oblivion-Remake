@@ -25,6 +25,7 @@ const LATEST_RELEASE_URL = 'https://api.github.com/repos/leiming2333/The-Melody-
 const OBJECT_STORAGE_ORIGIN = 'https://downloads.melodyoblivion.xyz';
 const PLATFORM_KEYWORDS = Object.freeze({ win32: 'Windows', darwin: 'macOS', linux: 'Linux' });
 const USER_AGENT = 'melody-of-oblivion-launcher-updater';
+const MIRRORED_PACKAGE_SOURCES = Symbol('mirrored-package-sources');
 
 // R2、Blob、GitHub 镜像和官方源通过小流量测速选路，失败后保留其他候选。
 const GITHUB_MIRRORS = Object.freeze([
@@ -213,13 +214,11 @@ class UpdateManager {
     this.transaction = null;
     this.operation = null;
     this.operationPromise = null;
-    this.historyCandidates = new Map();
     this.state = {
       platform,
       status: app?.isPackaged ? 'idle' : 'unavailable',
       currentVersion: app?.getVersion?.() ?? '0.0.0',
       availableVersion: null,
-      releaseNotes: null,
       progress: 0,
       installAction: null,
       canCancel: false,
@@ -363,16 +362,55 @@ class UpdateManager {
         if (websiteRelease && isNewerVersion(websiteRelease.tag_name, release.tag_name)) {
           throw new Error('发布源返回了较旧版本，继续核对最新版本');
         }
-        return withObjectStorageDownloads(withBlobDownloads(release, websiteRelease), websiteRelease, OBJECT_STORAGE_ORIGIN);
+        const merged = withObjectStorageDownloads(withBlobDownloads(release, websiteRelease), websiteRelease, OBJECT_STORAGE_ORIGIN);
+        return this.withMirroredMacPackage(merged, websiteRelease);
       } catch (error) {
         lastError = error;
       }
     }
     // A cached release can prove an update exists, but cannot prove we are current.
     if (websiteRelease && isNewerVersion(websiteRelease.tag_name, this.state.currentVersion)) {
-      return withObjectStorageDownloads(websiteRelease, websiteRelease, OBJECT_STORAGE_ORIGIN);
+      const merged = withObjectStorageDownloads(websiteRelease, websiteRelease, OBJECT_STORAGE_ORIGIN);
+      return this.withMirroredMacPackage(merged, websiteRelease);
     }
     throw lastError ?? new Error('获取 Release 信息失败');
+  }
+
+  async withMirroredMacPackage(release, websiteRelease) {
+    const tag = release.tag_name;
+    if (this.platform !== 'darwin' || !['arm64', 'x64'].includes(this.arch) || !/^v\d+\.\d+\.\d+$/.test(tag)
+      || !isNewerVersion(tag, this.state.currentVersion)) return release;
+    const existing = pickAsset(release.assets, this.platform, this.arch);
+    if (existing && !existing.storage_only) return release;
+
+    const name = `The-Melody-of-Oblivion-Remake-macOS-${this.arch}.zip`;
+    const assets = release.assets.filter(asset => asset?.name !== name);
+    const fallback = { ...release, assets };
+    if (!this.trustedKeys.length) return fallback;
+    const pathname = `/releases/${tag}/${name}`;
+    const urls = [`${OBJECT_STORAGE_ORIGIN}${pathname}`];
+    if (websiteRelease?.tag_name === tag) {
+      const candidates = websiteRelease.assets.filter(asset => asset?.name === name);
+      const blobUrl = candidates.length === 1 ? candidates[0].browser_download_url : null;
+      if (isPublicBlobUrl(blobUrl)) {
+        const parsed = new URL(blobUrl);
+        if (parsed.pathname === pathname && !parsed.search) urls.push(parsed.href);
+      }
+    }
+
+    for (const url of urls) {
+      try {
+        const signature = await this.fetchSignedAsset(`${url}.sig`, { tag, name });
+        const size = signature.size;
+        const asset = { name, size, digest: `sha256:${signature.sha256}`, browser_download_url: url,
+          [MIRRORED_PACKAGE_SOURCES]: [url, ...urls.filter(candidate => candidate !== url)] };
+        this.verifiedSignatures.set(JSON.stringify([tag, name, size]), signature);
+        return { ...release, assets: [...assets, asset] };
+      } catch {
+        // Try the other storage source when its counterpart cannot provide a usable signature.
+      }
+    }
+    return fallback;
   }
 
   async fetchText(url, signal, validate = null, maxBytes = null) {
@@ -433,26 +471,56 @@ class UpdateManager {
     } catch { return null; }
   }
 
+  async fetchMirroredPatchSignature(name, signal, size) {
+    const tag = this.release?.tag_name;
+    const filename = `${name}.sig`;
+    const url = `${OBJECT_STORAGE_ORIGIN}/releases/${encodeURIComponent(tag)}/${encodeURIComponent(filename)}`;
+    if (!isTrustedObjectStorageUrl(url, OBJECT_STORAGE_ORIGIN, tag, filename)) return null;
+    return this.fetchSignedAsset(url, { tag, name, size }, signal);
+  }
+
+  async fetchSignedAsset(url, expected, signal) {
+    let signature;
+    await this.fetchText(url, signal, text => {
+      signature = verifyAssetSignature(text, expected, this.trustedKeys);
+      return true;
+    }, SIGNATURE_MAX_BYTES);
+    return signature;
+  }
+
   async fetchPatchManifest(signal) {
     const asset = this.releaseAsset(PATCH_MANIFEST_NAME);
-    if (!asset?.browser_download_url) return null;
-    let expected = this.trustedKeys.length ? await this.expectedSha256For(asset, signal)
-      : /^sha256:([a-f\d]{64})$/i.exec(String(asset.digest ?? ''))?.[1]?.toLowerCase();
-    if (!expected) {
-      const sidecar = this.releaseAsset(`${PATCH_MANIFEST_NAME}.sha256`);
-      if (!sidecar?.browser_download_url) return null;
-      expected = parseSha256(await this.fetchText(sidecar.browser_download_url, signal));
+    const cdnUrl = this.patchCdnUrl(this.release?.tag_name, PATCH_MANIFEST_NAME);
+    let expected;
+    let expectedSize;
+    if (asset?.browser_download_url) {
+      expected = this.trustedKeys.length ? await this.expectedSha256For(asset, signal)
+        : /^sha256:([a-f\d]{64})$/i.exec(String(asset.digest ?? ''))?.[1]?.toLowerCase();
+      if (!expected) {
+        const sidecar = this.releaseAsset(`${PATCH_MANIFEST_NAME}.sha256`);
+        if (!sidecar?.browser_download_url) return null;
+        expected = parseSha256(await this.fetchText(sidecar.browser_download_url, signal));
+      }
+    } else if (cdnUrl && this.trustedKeys.length) {
+      const signature = await this.fetchMirroredPatchSignature(PATCH_MANIFEST_NAME, signal);
+      expected = signature?.sha256;
+      expectedSize = signature?.size;
     }
     if (!expected) return null;
-    const validate = (value) => Buffer.byteLength(value, 'utf8') <= PATCH_MANIFEST_MAX_BYTES
-      && crypto.createHash('sha256').update(value).digest('hex') === expected;
+    const validate = (value) => {
+      const size = Buffer.byteLength(value, 'utf8');
+      return size <= PATCH_MANIFEST_MAX_BYTES && (expectedSize === undefined || size === expectedSize)
+        && crypto.createHash('sha256').update(value).digest('hex') === expected;
+    };
     let text;
-    const cdnUrl = this.patchCdnUrl(this.release?.tag_name, PATCH_MANIFEST_NAME);
     if (cdnUrl) {
       try { text = await this.fetchText(cdnUrl, signal, validate, PATCH_MANIFEST_MAX_BYTES); }
       catch (error) { throwIfAborted(signal); }
     }
-    text ??= await this.fetchText(asset.browser_download_url, signal, validate, PATCH_MANIFEST_MAX_BYTES);
+    if (text === undefined) {
+      if (!asset?.browser_download_url) return null;
+      text = await this.fetchText(asset.browser_download_url, signal, validate, PATCH_MANIFEST_MAX_BYTES);
+    }
     let value;
     try { value = JSON.parse(text); } catch { return null; }
     try {
@@ -545,9 +613,8 @@ class UpdateManager {
     } catch { return null; }
   }
 
-  downloadContext(asset) {
+  downloadContext(asset, id = crypto.randomUUID()) {
     const store = this.ensureStore();
-    const id = crypto.randomUUID();
     const managed = store ? transactionPaths(store.target, id, this.platform) : null;
     const directory = store
       ? (this.platform === 'darwin'
@@ -555,6 +622,89 @@ class UpdateManager {
         : managed.stagingRoot)
       : this.getUpdateDirectory();
     return { store, id, managed, directory, targetPath: path.join(directory, asset.name) };
+  }
+
+  downloadSessionPath(store) {
+    return store ? path.join(path.dirname(store.filePath), `download-session-${store.key}.json`) : null;
+  }
+
+  async discardDownloadSession(sessionPath, store, saved) {
+    try {
+      if (saved?.key === store.key && typeof saved.assetName === 'string'
+          && saved.assetName === path.basename(saved.assetName) && !/[\\/\0]/.test(saved.assetName)) {
+        const context = this.downloadContext({ name: saved.assetName }, saved.id);
+        // A crash after store.save(record) but before the resume hint is
+        // removed must not delete the verified target referenced by the
+        // prepared transaction. In that case only discard the hint.
+        const referencedByTransaction = store.records.some((record) =>
+          record.stagingRoot === context.directory
+          || record.sourcePath === context.targetPath || record.downloadPath === context.targetPath);
+        if (!referencedByTransaction && context.store === store
+            && saved.directory === context.directory && saved.targetPath === context.targetPath) {
+          await this.removeOwned(context.directory, { recursive: true, root: this.downloadRoot(store) });
+        }
+      }
+    } catch { /* Fall through and at least invalidate the untrusted hint. */ }
+    await this.fileSystem.rm(sessionPath, { force: true }).catch(() => {});
+  }
+
+  async loadDownloadSession(asset, expectedSha256) {
+    const store = this.ensureStore();
+    const sessionPath = this.downloadSessionPath(store);
+    if (!sessionPath || !store.persistent || typeof this.fileSystem.readFile !== 'function') return null;
+    let saved;
+    try {
+      saved = JSON.parse(await this.fileSystem.readFile(sessionPath, 'utf8'));
+      if (saved?.schemaVersion !== 1 || saved.key !== store.key) return null;
+      const size = Number(asset.size);
+      const digest = String(expectedSha256).toLowerCase();
+      const compatible = saved.platform === this.platform
+          && saved.arch === this.arch && saved.tag === this.release?.tag_name && saved.assetName === asset.name
+          && saved.size === size && saved.sha256 === digest && /^[a-f\d-]{36}$/i.test(saved.id ?? '');
+      if (!compatible) {
+        await this.discardDownloadSession(sessionPath, store, saved);
+        return null;
+      }
+      const context = this.downloadContext(asset, saved.id);
+      if (saved.directory !== context.directory || saved.targetPath !== context.targetPath) {
+        await this.discardDownloadSession(sessionPath, store, saved);
+        return null;
+      }
+      const count = Math.min(Math.max(1, 4), Math.ceil(size / (1024 * 1024)));
+      const partialPath = `${context.targetPath}.part`;
+      const identity = `${partialPath}:${size}:${digest}:${count}`;
+      if (saved.resumeIdentity !== identity || !Array.isArray(saved.completed)
+          || saved.completed.length > count
+          || saved.completed.some(index => !Number.isInteger(index) || index < 0 || index >= count)
+          || new Set(saved.completed).size !== saved.completed.length) {
+        await this.discardDownloadSession(sessionPath, store, saved);
+        return null;
+      }
+      const stat = await this.fileSystem.stat(partialPath);
+      if (!stat.isFile() || stat.size !== size) {
+        await this.discardDownloadSession(sessionPath, store, saved);
+        return null;
+      }
+      return { context, resumeState: { identity, completed: new Set(saved.completed) } };
+    } catch {
+      // Missing, malformed or stale resume hints are discarded. Segment bytes
+      // are never trusted as authentic until the complete file passes its
+      // signature-derived SHA-256 check again.
+      if (saved?.key === store.key) await this.discardDownloadSession(sessionPath, store, saved);
+      return null;
+    }
+  }
+
+  async writeDownloadSession(sessionPath, descriptor) {
+    if (!sessionPath || typeof this.fileSystem.writeFile !== 'function') return;
+    await this.fileSystem.mkdir(path.dirname(sessionPath), { recursive: true, mode: 0o700 });
+    const temporary = `${sessionPath}.${crypto.randomUUID()}.tmp`;
+    try {
+      await this.fileSystem.writeFile(temporary, `${JSON.stringify(descriptor, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      await this.fileSystem.rename(temporary, sessionPath);
+    } finally {
+      await this.fileSystem.rm(temporary, { force: true }).catch(() => {});
+    }
   }
 
   async prepareDownloadDirectory({ store, directory }) {
@@ -586,17 +736,22 @@ class UpdateManager {
     }
     if (expectedSha256 !== patch.toSha256 || Number(asset.size) !== patch.toSize) return null;
     const patchAsset = this.releaseAsset(patch.name);
-    if (!patchAsset?.browser_download_url) return null;
+    const patchUrl = patchAsset?.browser_download_url;
+    const cdnPatchUrl = this.patchCdnUrl(this.release?.tag_name, patch.name);
+    if (!patchUrl && (!cdnPatchUrl || !this.trustedKeys.length)) return null;
     if (this.trustedKeys.length) {
       try {
-        if (await this.expectedSha256For(patchAsset, signal) !== patch.sha256) return null;
+        const signedDigest = patchUrl ? await this.expectedSha256For(patchAsset, signal)
+          : (await this.fetchMirroredPatchSignature(patch.name, signal, patch.size))?.sha256;
+        if (signedDigest !== patch.sha256) return null;
       } catch {
         throwIfAborted(signal);
         return null;
       }
     }
-    if (Number.isSafeInteger(Number(patchAsset.size)) && Number(patchAsset.size) !== patch.size) return null;
-    const releasedDigest = /^sha256:([a-f\d]{64})$/i.exec(String(patchAsset.digest ?? ''))?.[1]?.toLowerCase();
+    const releasedSize = Number(patchAsset?.size);
+    if (Number.isSafeInteger(releasedSize) && releasedSize !== patch.size) return null;
+    const releasedDigest = /^sha256:([a-f\d]{64})$/i.exec(String(patchAsset?.digest ?? ''))?.[1]?.toLowerCase();
     if (releasedDigest && releasedDigest !== patch.sha256) return null;
     const base = await this.currentPatchBase(asset);
     if (!base || base.sha256 !== patch.fromSha256) return null;
@@ -612,14 +767,14 @@ class UpdateManager {
     try {
       await this.prepareDownloadDirectory(context);
       directoryReady = true;
-      await this.assertEnoughStorage(directory, Number(asset.size) + patch.size);
+      await this.assertEnoughStorage(directory, Number(asset.size) + patch.size
+        + await this.additionalInstallReserve(asset.size));
       throwIfAborted(signal);
-      const cdnPatchUrl = this.patchCdnUrl(this.release?.tag_name, patch.name);
-      await this.downloadUpdateFile(cdnPatchUrl ?? patchAsset.browser_download_url, patch.name, temporaryPatch, (value) => {
+      await this.downloadUpdateFile(cdnPatchUrl ?? patchUrl, patch.name, temporaryPatch, (value) => {
         if (signal.aborted) return;
         const downloaded = percent(value);
         this.setState({ status: 'downloading', progress: downloaded, message: `正在下载增量补丁 ${downloaded}%` });
-      }, patchAsset.browser_download_url, signal, {
+      }, patchUrl, signal, {
         expectedSize: patch.size, sha256: patch.sha256, segmentThresholdBytes: 1024 * 1024,
         verify: async () => {
           const actual = await this.hashFile(temporaryPatch, signal);
@@ -717,6 +872,23 @@ class UpdateManager {
     }
   }
 
+  async additionalInstallReserve(assetSize) {
+    const bytes = Number(assetSize);
+    if (!Number.isFinite(bytes) || bytes <= 0) return 0;
+    if (this.platform === 'linux') {
+      // The Linux transaction keeps the running AppImage and a full backup
+      // copy while the verified new file is staged on the same volume.
+      const target = this.getInstallationTarget();
+      return target ? Number(await this.fileSystem.stat(target).then(stat => stat.size, () => 0)) || 0 : 0;
+    }
+    if (this.platform === 'darwin') {
+      // Keep room for the verified ZIP baseline plus a conservative extracted
+      // .app estimate; the final size is not known before ditto runs.
+      return Math.ceil(bytes * 3);
+    }
+    return 0;
+  }
+
   checksumAssetFor(updateAsset) {
     const name = String(updateAsset?.name ?? '');
     const candidates = [
@@ -741,18 +913,12 @@ class UpdateManager {
         const signature = this.releaseAsset(`${updateAsset?.name}.sig`);
         if (!signature?.browser_download_url) throw signatureError('发布版本缺少独立签名，请从官方发布页核对');
         const expected = { tag: this.release?.tag_name, name: updateAsset?.name, size: Number(updateAsset?.size) };
-        const validate = value => {
-          verifyAssetSignature(value, expected, this.trustedKeys);
-          return true;
-        };
-        let text;
         if (signature.object_storage_verified === true && isTrustedObjectStorageUrl(signature.object_storage_download_url,
           OBJECT_STORAGE_ORIGIN, this.release?.tag_name ?? '', signature.name)) {
-          try { text = await this.fetchText(signature.object_storage_download_url, signal, validate, SIGNATURE_MAX_BYTES); }
+          try { verified = await this.fetchSignedAsset(signature.object_storage_download_url, expected, signal); }
           catch { throwIfAborted(signal); }
         }
-        text ??= await this.fetchText(signature.browser_download_url, signal, validate, SIGNATURE_MAX_BYTES);
-        verified = verifyAssetSignature(text, expected, this.trustedKeys);
+        verified ??= await this.fetchSignedAsset(signature.browser_download_url, expected, signal);
         this.verifiedSignatures.set(key, verified);
       }
       return verified.sha256;
@@ -795,23 +961,32 @@ class UpdateManager {
       const latest = String(release?.tag_name ?? '').trim();
       if (!latest) throw new Error('Release 信息缺少版本标签');
       this.release = release;
-      if (isNewerVersion(this.state.currentVersion, latest)) {
-        throw new Error('发布源返回了较旧版本，无法确认最新版本，请稍后重试');
-      }
+      // 发布源的 tag 比本机旧有两种完全不同的情况：
+      // 1. 本机运行的版本比公开版本更新（预发布、本地构建、或发布页尚未更新）。
+      //    这时本机就是最新的，应报「已是最新」，而不是报「发布源返回了较旧版本」
+      //    让用户以为获取启动器版本失败。
+      // 2. 多个发布源互相矛盾（官网缓存比 GitHub 旧），说明本次结果不可信，
+      //    这一种仍按失败处理，由 fetchLatestRelease 的重试与回退解决。
+      // fetchLatestRelease 已经在多源不一致时抛错，所以走到这里的旧 tag 属于
+      // 情况 1。
       if (!isNewerVersion(latest, this.state.currentVersion)) {
+        const ahead = isNewerVersion(this.state.currentVersion, latest);
         this.setState({
           status: 'current',
           availableVersion: null,
-          releaseNotes: null,
           progress: 100,
-          message: `已是最新版本 ${this.state.currentVersion}`
+          message: ahead
+            ? `已是最新版本 ${this.state.currentVersion}（公开版本为 ${latest.replace(/^v/i, '')}）`
+            : `已是最新版本 ${this.state.currentVersion}`
         });
       } else {
         const version = latest.replace(/^v/i, '');
+        if (!pickAsset(release.assets, this.platform, this.arch)) {
+          throw new Error('Release 中未找到适用于当前系统且签名有效的更新文件，请稍后重试');
+        }
         this.setState({
           status: 'available',
           availableVersion: version,
-          releaseNotes: this.sanitizeReleaseNotes(release?.body),
           progress: 0,
           message: `发现新版本 ${version}`
         });
@@ -830,17 +1005,14 @@ class UpdateManager {
     return this.publicState();
   }
 
-  // Release 正文仅保留安全子集，避免渲染层引入 HTML 注入风险
-  sanitizeReleaseNotes(body) {
-    const text = String(body ?? '').trim();
-    if (!text) return null;
-    const limited = text.length > 4000 ? `${text.slice(0, 4000)}…` : text;
-    return limited.replace(/\u0000/g, '');
-  }
-
-  downloadCandidates(assetUrl, assetName, githubDownloadUrl = null, objectStorageVerified = false) {
-    // Delta patches are release assets, not package blobs; never route them through
-    // the package proxy, which only knows the eight installer names.
+  downloadCandidates(assetUrl, assetName, githubDownloadUrl = null, objectStorageVerified = false, mirroredUrls = null) {
+    if (mirroredUrls) {
+      const strict = mirroredUrls.map(url => ({ url, enforceMinSpeed: true }));
+      const fallback = mirroredUrls.map(url => ({ url, enforceMinSpeed: false }));
+      return [...strict, ...fallback];
+    }
+    // Send delta patches straight to their sources. The package proxy only
+    // knows the eight installer names.
     if (/\.patch$/i.test(String(assetName ?? ''))) {
       const candidates = [];
       const seen = new Set();
@@ -896,12 +1068,13 @@ class UpdateManager {
   }
 
   async downloadUpdateFile(assetUrl, assetName, targetPath, onProgress, githubDownloadUrl = null, signal,
-    { expectedSize, sha256, verify, objectStorageVerified = false, segmentThresholdBytes } = {}) {
-    const initialCandidates = this.downloadCandidates(assetUrl, assetName, githubDownloadUrl, objectStorageVerified);
+    { expectedSize, sha256, verify, objectStorageVerified = false, segmentThresholdBytes, mirroredUrls,
+      resumeState: suppliedResumeState, onResumeState } = {}) {
+    const initialCandidates = this.downloadCandidates(assetUrl, assetName, githubDownloadUrl, objectStorageVerified, mirroredUrls);
     const rankedCandidates = this.rankCandidates
       ? await this.rankCandidates(initialCandidates, { expectedSize, signal }) : initialCandidates;
     const candidates = [...rankedCandidates];
-    let resumeState = {};
+    let resumeState = suppliedResumeState ?? {};
     let lastError = null;
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
@@ -912,7 +1085,7 @@ class UpdateManager {
         await this.downloadFile(candidate.url, targetPath, onProgress, {
           enforceMinSpeed: candidate.enforceMinSpeed,
           minSpeedBytesPerSecond: candidate.minSpeedBytesPerSecond,
-          expectedSize, sha256, resumeState, signal, segmentThresholdBytes
+          expectedSize, sha256, resumeState, signal, segmentThresholdBytes, onResumeState
         });
         await verify?.();
         return candidate.url;
@@ -946,9 +1119,37 @@ class UpdateManager {
   }
 
   async performDownload(asset, signal) {
-    const context = this.downloadContext(asset);
+    let expectedSha256;
+    try {
+      expectedSha256 = await this.expectedSha256For(asset, signal);
+    } catch (error) {
+      throwIfAborted(signal);
+      throw error;
+    }
+    const resumed = await this.loadDownloadSession(asset, expectedSha256);
+    const context = resumed?.context ?? this.downloadContext(asset);
     const { store, id, managed, directory, targetPath } = context;
     const temporaryPath = `${targetPath}.part`;
+    const sessionPath = store ? this.downloadSessionPath(store) : null;
+    const resumeState = resumed?.resumeState ?? {};
+    let sessionWrites = Promise.resolve();
+    let sessionTouched = Boolean(resumed);
+    const saveResumeState = (state) => {
+      if (!sessionPath) return Promise.resolve();
+      sessionTouched = true;
+      const descriptor = { schemaVersion: 1, key: store.key, platform: this.platform, arch: this.arch,
+        tag: this.release?.tag_name, assetName: asset.name, size: Number(asset.size), sha256: expectedSha256,
+        id, directory, targetPath, resumeIdentity: state.identity ?? null,
+        completed: [...(state.completed ?? [])].sort((left, right) => left - right) };
+      sessionWrites = sessionWrites.catch(() => {})
+        .then(() => this.writeDownloadSession(sessionPath, descriptor)).catch(() => {});
+      return sessionWrites;
+    };
+    const clearResumeState = async () => {
+      if (!sessionTouched) return;
+      await sessionWrites.catch(() => {});
+      if (sessionPath) await this.fileSystem.rm(sessionPath, { force: true }).catch(() => {});
+    };
     let directoryReady = false;
     let prepared = false;
     this.setState({ status: 'downloading', progress: 0, manualInstallReason: null,
@@ -956,9 +1157,9 @@ class UpdateManager {
     try {
       await this.prepareDownloadDirectory(context);
       directoryReady = true;
-      await this.assertEnoughStorage(directory, asset.size);
+      await this.assertEnoughStorage(directory, Number(asset.size) + await this.additionalInstallReserve(asset.size));
       throwIfAborted(signal);
-      const expectedSha256 = await this.expectedSha256For(asset, signal);
+      await saveResumeState(resumeState);
       let sha256;
       if (this.rankCandidates) this.setState({ message: '正在测速并选择更新下载线路…' });
       const primaryUrl = isTrustedObjectStorageUrl(asset.object_storage_download_url, OBJECT_STORAGE_ORIGIN,
@@ -976,6 +1177,9 @@ class UpdateManager {
       }, asset.github_download_url, signal, {
         expectedSize: Number(asset.size), sha256: expectedSha256,
         objectStorageVerified: asset.object_storage_verified === true,
+        mirroredUrls: asset[MIRRORED_PACKAGE_SOURCES],
+        resumeState,
+        onResumeState: saveResumeState,
         verify: async () => {
           this.setState({ status: 'verifying', progress: 100, message: '正在校验更新包…' });
           sha256 = await this.verifyDownloadedFile(asset, temporaryPath, signal, expectedSha256);
@@ -1036,6 +1240,9 @@ class UpdateManager {
         if (store) await this.removeOwned(directory, { recursive: true, root: this.downloadRoot(store) });
         else await this.fileSystem.rm?.(temporaryPath, { force: true }).catch(() => {});
       }
+      // Once a prepared transaction references the verified target, the resume
+      // hint is obsolete. On failure/cancel the staging directory is removed.
+      await clearResumeState();
     }
     return this.publicState();
   }
@@ -1309,6 +1516,9 @@ class UpdateManager {
       return this.install();
     }
     if (action !== 'rollback') throw new Error('更新恢复操作无效');
+    if (!this.recoveryFor(record).actions.includes('rollback')) {
+      throw new Error('当前更新阶段不能回滚，请先完成或保留当前恢复操作');
+    }
     const backupPath = await this.findBackup(record);
     if (!backupPath) throw new Error('上一版本备份无效');
     if (record.backupSha256 && !await this.backupMatches(record, backupPath)) {
@@ -1327,52 +1537,6 @@ class UpdateManager {
     await store.save(restored);
     this.transaction = restored;
     return this.withOperation((signal) => this.performInstall(signal, { rollback: true }));
-  }
-
-  async listHistory() {
-    if (this.operationPromise) throw new Error('更新正在进行，请稍后清理旧版本');
-    const target = this.getInstallationTarget();
-    this.historyCandidates.clear();
-    if (this.platform !== 'win32' || !target) return [];
-    const store = this.ensureStore();
-    await store.load();
-    const protectedPaths = new Set([target, ...store.records.flatMap((record) => [record.sourcePath, record.downloadPath, record.backupPath])]
-      .filter(Boolean).map((entry) => identity(entry, this.platform)));
-    const entries = await this.fileSystem.readdir(path.dirname(target), { withFileTypes: true });
-    for (const entry of entries) {
-      const legacyName = /^The-Melody-of-Oblivion-Remake-(?:v\d+\.\d+\.\d+-)?Windows-(?:x64|ia32|arm64)\.exe(?:\.old)?$/i.test(entry.name)
-        || entry.name.toLowerCase() === `${path.basename(target)}.old`.toLowerCase();
-      if (!entry.isFile() || !legacyName) continue;
-      const filePath = path.join(path.dirname(target), entry.name);
-      if (protectedPaths.has(identity(filePath, this.platform))) continue;
-      const stat = await this.fileSystem.lstat(filePath);
-      if (!stat.isFile() || stat.isSymbolicLink()) continue;
-      const candidate = { id: crypto.randomUUID(), name: entry.name, path: filePath, size: stat.size,
-        modifiedAt: stat.mtimeMs, sha256: await this.hashFile(filePath) };
-      this.historyCandidates.set(candidate.id, candidate);
-    }
-    return [...this.historyCandidates.values()].map(({ sha256: _sha256, modifiedAt: _modifiedAt, ...entry }) => entry);
-  }
-
-  async cleanupHistory(ids) {
-    if (this.operationPromise) throw new Error('更新正在进行，请稍后清理旧版本');
-    if (!Array.isArray(ids) || ids.length > 100 || ids.some((id) => typeof id !== 'string')) throw new Error('请选择要清理的旧版本文件');
-    const result = { removed: [], skipped: [] };
-    for (const id of new Set(ids)) {
-      const entry = this.historyCandidates.get(id);
-      if (!entry) { result.skipped.push(id); continue; }
-      try {
-        const stat = await this.fileSystem.lstat(entry.path);
-        if (identity(entry.path, this.platform) === identity(this.getInstallationTarget(), this.platform)
-          || !stat.isFile() || stat.isSymbolicLink() || stat.size !== entry.size || stat.mtimeMs !== entry.modifiedAt
-          || await this.hashFile(entry.path) !== entry.sha256) throw new Error('旧文件已发生变化');
-        if (typeof this.shell?.trashItem !== 'function') throw new Error('当前环境无法将旧版本移入回收站');
-        await this.shell.trashItem(entry.path);
-        result.removed.push(id);
-      } catch { result.skipped.push(id); }
-      this.historyCandidates.delete(id);
-    }
-    return result;
   }
 }
 

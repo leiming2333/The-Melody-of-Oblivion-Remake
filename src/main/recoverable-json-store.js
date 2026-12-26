@@ -10,13 +10,25 @@ function isJsonObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizedPathKey(filePath) {
+  const resolved = path.resolve(filePath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 // Backups contain the original serialized bytes, before account secrets are decoded.
 class RecoverableJsonStore {
-  constructor(filePath, { validate, label }) {
+  constructor(filePath, { validate, label, scrubQuarantine = null }) {
     this.filePath = path.resolve(filePath);
     this.backupPath = `${this.filePath}.bak`;
     this.validate = validate;
     this.label = label;
+    // Optional async (bytes) => sanitized bytes for data copied out of a
+    // corrupt original. It must never throw for malformed JSON.
+    this.scrubQuarantine = scrubQuarantine;
     this.key = process.platform === 'win32' ? this.filePath.toLowerCase() : this.filePath;
     this.recovery = null;
   }
@@ -68,12 +80,82 @@ class RecoverableJsonStore {
   async quarantine(snapshot) {
     const digest = createHash('sha256').update(snapshot.bytes).digest('hex').slice(0, 16);
     const quarantinePath = `${this.filePath}.corrupt-${digest}`;
+    let bytes = snapshot.bytes;
+    if (this.scrubQuarantine) {
+      try { bytes = await this.scrubQuarantine(snapshot.bytes); }
+      catch { bytes = snapshot.bytes; }
+    }
     try {
-      await fs.writeFile(quarantinePath, snapshot.bytes, { flag: 'wx', mode: snapshot.mode });
+      await fs.writeFile(quarantinePath, bytes, { flag: 'wx', mode: snapshot.mode });
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
     return quarantinePath;
+  }
+
+  // Best-effort garbage collection for forensic corrupt copies. It never reads
+  // or recovers the primary file, and only deletes files matching the exact
+  // quarantine naming pattern for this store that are both beyond the newest
+  // `keep` copies and older than `maxAgeMs`.
+  pruneQuarantine({ keep = 3, maxAgeMs = 30 * 24 * 60 * 60 * 1000, now = Date.now() } = {}) {
+    const keepCount = Number.isInteger(keep) && keep >= 0 ? keep : 3;
+    const maxAge = typeof maxAgeMs === 'number' && !Number.isNaN(maxAgeMs) && maxAgeMs >= 0
+      ? maxAgeMs
+      : 30 * 24 * 60 * 60 * 1000;
+    const currentTime = Number.isFinite(now) ? now : Date.now();
+    const directory = path.dirname(this.filePath);
+    const pattern = new RegExp(
+      `^${escapeRegExp(path.basename(this.filePath))}\\.corrupt-[0-9a-f]{16}$`
+    );
+    return this.runExclusive(async () => {
+      let names;
+      try {
+        names = await fs.readdir(directory);
+      } catch {
+        return { removed: 0, kept: 0, bytesFreed: 0 };
+      }
+      const candidates = [];
+      for (const name of names) {
+        if (!pattern.test(name)) continue;
+        const candidatePath = path.join(directory, name);
+        let stat;
+        try {
+          stat = await fs.lstat(candidatePath);
+        } catch {
+          continue;
+        }
+        if (stat.isSymbolicLink() || !stat.isFile()) continue;
+        candidates.push({ path: candidatePath, mtimeMs: stat.mtimeMs, size: stat.size });
+      }
+      candidates.sort((left, right) => (
+        right.mtimeMs - left.mtimeMs || left.path.localeCompare(right.path)
+      ));
+      const protectedKey = this.recovery?.quarantinePath
+        ? normalizedPathKey(this.recovery.quarantinePath)
+        : null;
+      let removed = 0;
+      let kept = 0;
+      let bytesFreed = 0;
+      for (let index = 0; index < candidates.length; index += 1) {
+        const candidate = candidates[index];
+        const isProtected = protectedKey !== null
+          && normalizedPathKey(candidate.path) === protectedKey;
+        const isNewest = index < keepCount;
+        const isRecent = currentTime - candidate.mtimeMs <= maxAge;
+        if (isProtected || isNewest || isRecent) {
+          kept += 1;
+          continue;
+        }
+        try {
+          await fs.unlink(candidate.path);
+          removed += 1;
+          bytesFreed += candidate.size;
+        } catch {
+          kept += 1;
+        }
+      }
+      return { removed, kept, bytesFreed };
+    });
   }
 
   async read() {
@@ -98,16 +180,29 @@ class RecoverableJsonStore {
     });
   }
 
-  write(value) {
+  write(value, { backupValue } = {}) {
     this.validate(value);
     const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    let replacementBackup;
+    if (backupValue !== undefined) {
+      this.validate(backupValue);
+      replacementBackup = Buffer.from(`${JSON.stringify(backupValue, null, 2)}\n`, 'utf8');
+    }
     return this.runExclusive(async () => {
       // Refuse to replace corrupt data unless read() can recover a valid backup.
       await this.read();
       const previous = await this.snapshot(this.filePath);
-      if (!previous.missing) await this.atomicWrite(this.backupPath, previous.bytes, previous.mode);
+      if (replacementBackup) {
+        // Credential revocation must not preserve the removed/expired tokens in
+        // the recovery copy. Publish the sanitized backup before the primary:
+        // a crash in between leaves the old primary intact and a retry possible,
+        // while recovery can never resurrect the revoked credentials.
+        await this.atomicWrite(this.backupPath, replacementBackup, previous.missing ? 0o600 : previous.mode);
+      } else if (!previous.missing) {
+        await this.atomicWrite(this.backupPath, previous.bytes, previous.mode);
+      }
       await this.atomicWrite(this.filePath, bytes);
-      if (previous.missing) await this.atomicWrite(this.backupPath, bytes);
+      if (previous.missing && !replacementBackup) await this.atomicWrite(this.backupPath, bytes);
     });
   }
 }

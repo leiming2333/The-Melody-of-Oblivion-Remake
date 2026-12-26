@@ -241,14 +241,51 @@ class YggdrasilAuthManager {
       clientToken: account.clientToken,
       profile: { id: account.uuid, name: account.name }
     });
-    await this.saveAccount({
+    const rotated = {
       accessToken: refreshed.accessToken,
       clientToken: refreshed.clientToken || account.clientToken,
-      profile: refreshed.selectedProfile,
-      select: false
+      profile: refreshed.selectedProfile
+    };
+    if (typeof this.accountStore.refreshYggdrasil !== 'function') {
+      // Compatibility for injected stores; the production AccountStore uses
+      // the atomic compare-and-swap refresh below.
+      await this.saveAccount({ ...rotated, select: false });
+      return this.accountStore.getAccount(`littleskin:${hyphenateProfileId(refreshed.selectedProfile.id)}`);
+    }
+    const id = `littleskin:${hyphenateProfileId(rotated.profile.id)}`;
+    const updated = await this.accountStore.refreshYggdrasil({
+      name: rotated.profile.name,
+      uuid: hyphenateProfileId(rotated.profile.id),
+      accessToken: rotated.accessToken,
+      clientToken: rotated.clientToken
+    }, {
+      expectedAccessToken: account.accessToken,
+      expectedClientToken: account.clientToken
     });
-    return this.accountStore.getAccount(`littleskin:${hyphenateProfileId(refreshed.selectedProfile.id)}`);
+    if (!updated) throw refreshDiscardedError();
+    // Optional skin synchronization happens only after the rotated tokens are
+    // committed. A later logout/deletion must not be overwritten by this cache.
+    const texture = await this.fetchProfile(rotated.profile.id, undefined).catch(() => ({}));
+    if (texture.skinUrl) {
+      await this.accountStore.updateYggdrasilTexture(id, {
+        skinUrl: normalizeSkinUrl(texture.skinUrl, ['littleskin.cn']), skinModel: texture.skinModel
+      });
+    }
+    try {
+      const saved = await this.accountStore.getAccount(id);
+      if (!saved) throw refreshDiscardedError();
+      return saved;
+    } catch (error) {
+      if (error?.code === 'ACCOUNT_CREDENTIALS_UNAVAILABLE') throw refreshDiscardedError();
+      throw error;
+    }
   }
+}
+
+function refreshDiscardedError() {
+  return Object.assign(new Error('登录状态已在其他操作中退出或更新，本次刷新结果已丢弃，请重新登录'), {
+    code: 'ACCOUNT_REFRESH_DISCARDED'
+  });
 }
 
 module.exports = {

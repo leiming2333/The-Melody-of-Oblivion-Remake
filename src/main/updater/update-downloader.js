@@ -172,6 +172,7 @@ async function downloadSegments(url, targetPath, onProgress, context, options) {
     reusable = await fs.stat(targetPath).then(stat => stat.isFile() && stat.size === size, () => false);
   }
   if (!reusable) Object.assign(state, { identity, completed: new Set() });
+  await options.onResumeState?.(state);
   const file = await fs.open(targetPath, reusable ? 'r+' : 'w+');
   const progress = segments.map(segment => state.completed.has(segment.index) ? segment.end - segment.start + 1 : 0);
   const notify = () => onProgress?.(progress.reduce((sum, value) => sum + value, 0) / size * 100);
@@ -201,6 +202,7 @@ async function downloadSegments(url, targetPath, onProgress, context, options) {
         }
         if (loaded !== expected) throw downloadError('更新分段大小不匹配', 'SIZE_MISMATCH');
         state.completed.add(segment.index);
+        await options.onResumeState?.(state);
       } catch (error) {
         firstError ??= error;
         context.abort();
@@ -231,7 +233,10 @@ async function downloadToFile(url, targetPath, onProgress, options = {}) {
         await readRangeProbe(probe, context);
         result = await downloadSegments(url, targetPath, onProgress, context, normalized);
       } else {
-        if (normalized.resumeState) Object.assign(normalized.resumeState, { identity: null, completed: new Set() });
+        if (normalized.resumeState) {
+          Object.assign(normalized.resumeState, { identity: null, completed: new Set() });
+          await normalized.onResumeState?.(normalized.resumeState);
+        }
         if (probe.status === 200) fullResponse = probe;
         else await cancelBody(probe);
       }
@@ -244,7 +249,10 @@ async function downloadToFile(url, targetPath, onProgress, options = {}) {
     if (context.failure) throw context.failure;
     if (error.code === 'RANGE_UNSUPPORTED') {
       context.finish();
-      if (normalized.resumeState) Object.assign(normalized.resumeState, { identity: null, completed: new Set() });
+      if (normalized.resumeState) {
+        Object.assign(normalized.resumeState, { identity: null, completed: new Set() });
+        await normalized.onResumeState?.(normalized.resumeState);
+      }
       return downloadToFile(url, targetPath, onProgress, { ...normalized, segmentConcurrency: 1 });
     }
     throw error;

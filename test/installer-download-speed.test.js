@@ -12,14 +12,14 @@ const { loaderArtifact } = require('../src/main/minecraft/loader-manager');
 const content = Buffer.alloc(5 * 1024 * 1024, 0x41);
 const digest = crypto.createHash('sha256').update(content).digest('hex');
 
-function rangeResponse(range) {
-  if (!range) return new Response(content, { headers: { 'Content-Length': String(content.length) } });
+function rangeResponse(range, bytes = content) {
+  if (!range) return new Response(bytes, { headers: { 'Content-Length': String(bytes.length) } });
   const match = /^bytes=(\d+)-(\d+)$/.exec(range);
   assert.ok(match, `valid byte range: ${range}`);
   const start = Number(match[1]);
-  const end = Math.min(Number(match[2]), content.length - 1);
-  return new Response(content.subarray(start, end + 1), { status: 206, headers: {
-    'Content-Range': `bytes ${start}-${end}/${content.length}`,
+  const end = Math.min(Number(match[2]), bytes.length - 1);
+  return new Response(bytes.subarray(start, end + 1), { status: 206, headers: {
+    'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
     'Content-Length': String(end - start + 1)
   } });
 }
@@ -67,11 +67,12 @@ async function fixture(t, preference = 'auto') {
 }
 
 for (const preference of ['auto', 'bmclapi']) {
-  test(`NeoForge ${preference} probes unknown installer size and downloads ranges without official checksums`, async t => {
+  test(`NeoForge ${preference} verifies the official checksum before probing unknown installer size and downloading ranges`, async t => {
     const f = await fixture(t, preference);
     f.mockFetch();
     const result = await f.run();
-    assert.equal(f.checksumCalls, 0);
+    assert.equal(f.checksumCalls, 1);
+    assert.equal(f.events[0], 'official-checksum');
     assert.ok(f.requests.every(request => request.url === `${BMCLAPI_BASE}/maven/${f.artifact.path}`));
     assert.ok(f.requests.some(request => request.range === 'bytes=0-0'), 'unknown total size is probed');
     assert.ok(f.requests.filter(request => request.range && request.range !== 'bytes=0-0').length >= 2,
@@ -79,22 +80,23 @@ for (const preference of ['auto', 'bmclapi']) {
     assert.ok(f.requests.every(request => request.range), 'the full installer is not downloaded as a single stream');
     assert.deepEqual(await fs.readFile(result.installerPath), content);
     assert.deepEqual(result.checksum, { algorithm: 'sha256', digest });
-    assert.equal(result.verification, 'mirror-local-integrity');
+    assert.equal(result.verification, 'official-checksum');
+    assert.ok(f.logs.some(line => line.includes('Installer verified with official sha256')));
   });
 }
 
-test('NeoForge falls back from BMCLAPI to its CDN without requiring official sidecars', async t => {
+test('NeoForge keeps its official checksum while falling back from BMCLAPI to its CDN', async t => {
   const f = await fixture(t);
   const cdnUrl = `https://neoforged.forgecdn.net/releases/${f.artifact.path}`;
   f.mockFetch(request => request.url.startsWith(BMCLAPI_BASE)
     ? new Response('', { status: 503 }) : rangeResponse(request.range));
   const result = await f.run();
-  assert.equal(f.checksumCalls, 0);
+  assert.equal(f.checksumCalls, 1);
   assert.ok(f.requests[0].url.startsWith(BMCLAPI_BASE));
   assert.ok(f.requests.some(request => request.url === cdnUrl));
   assert.ok(f.requests.every(request => request.url.startsWith(BMCLAPI_BASE) || request.url === cdnUrl));
   assert.equal(result.source, 'neoforge-cdn');
-  assert.equal(result.verification, 'mirror-local-integrity');
+  assert.equal(result.verification, 'official-checksum');
   assert.deepEqual(await fs.readFile(result.installerPath), content);
 });
 
@@ -136,14 +138,14 @@ test('a slow BMCLAPI installer switches to the CDN before the idle timeout', { t
   await new Promise(setImmediate);
   t.mock.timers.tick(DEFAULT_SLOW_GRACE_MS + 1000);
   const result = await pending;
-  assert.equal(f.checksumCalls, 0);
+  assert.equal(f.checksumCalls, 1);
   assert.equal(result.source, 'neoforge-cdn');
   assert.ok(f.progress.some(value => value.sourceSwitch && value.source === 'neoforge-cdn'));
   assert.ok(f.progress.some(value => value.sourceSwitch && value.message.includes('速度过慢')));
   assert.deepEqual(await fs.readFile(result.installerPath), content);
 });
 
-test('cancelling installer size discovery preserves the previous cache and does not try other sources', async t => {
+test('cancelling installer size discovery stops without other sources and discards a cache that fails the official checksum', async t => {
   const f = await fixture(t);
   await fs.mkdir(path.dirname(f.installerPath), { recursive: true });
   await fs.writeFile(f.installerPath, 'previous installer cache');
@@ -161,9 +163,9 @@ test('cancelling installer size discovery preserves the previous cache and does 
   await rejected;
   assert.equal(f.requests.length, 1);
   assert.equal(f.requests[0].range, 'bytes=0-0');
-  assert.equal(f.checksumCalls, 0);
-  assert.equal(await fs.readFile(f.installerPath, 'utf8'), 'previous installer cache');
-  assert.deepEqual(await fs.readdir(path.dirname(f.installerPath)), [path.basename(f.installerPath)]);
+  assert.equal(f.checksumCalls, 1);
+  await assert.rejects(fs.access(f.installerPath), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readdir(path.dirname(f.installerPath)), []);
 });
 
 test('explicit official installer downloads still obtain the official checksum first', async t => {
@@ -175,6 +177,28 @@ test('explicit official installer downloads still obtain the official checksum f
   assert.equal(f.requests[0].url, f.artifact.officialUrl);
   assert.equal(result.verification, 'official-checksum');
   assert.deepEqual(await fs.readFile(result.installerPath), content);
+});
+
+test('mirror bytes that do not match the official checksum are rejected and removed', async t => {
+  const f = await fixture(t, 'auto');
+  const tampered = Buffer.from(content);
+  tampered[0] = 0x42;
+  f.mockFetch(request => rangeResponse(request.range, tampered));
+  await assert.rejects(f.run(), /下载失败/);
+  assert.equal(f.checksumCalls, 1);
+  await assert.rejects(fs.access(f.installerPath), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readdir(path.join(f.root, 'launcher-cache', 'installers', 'neoforge',
+    f.artifact.artifactVersion)), []);
+});
+
+test('an unavailable official checksum blocks mirror installation before any download or Java execution', async t => {
+  const f = await fixture(t, 'auto');
+  f.mockFetch();
+  await assert.rejects(f.run({ fetchInstallerChecksum: async () => {
+    throw Object.assign(new Error('official Maven unavailable'), { code: 'NETWORK_ERROR' });
+  } }), { code: 'NETWORK_ERROR' });
+  assert.equal(f.requests.length, 0);
+  await assert.rejects(fs.access(f.installerPath), { code: 'ENOENT' });
 });
 
 test('NeoForge dependencies have a CDN fallback before the unreachable official Maven host', () => {

@@ -7,6 +7,9 @@ release*/
 pet-diagnostics/
 site-backup/
 remotion-promo/
+# 宣传片等大体积素材不入库，改为外部链接（见 README「宣传片」）
+promo/
+review-patches/
 .screenshots/
 .trae-html-share-packages/
 .minecraft/

@@ -372,7 +372,9 @@
         renderLoaderCatalog();
         renderVersionCatalogStatus();
         if (state.loaderVersions.length === 0) {
-          versionEmpty.textContent = `${loaderNames[loaderType]} 暂不支持 Minecraft ${gameVersion.id}`;
+          versionEmpty.textContent = result.unsupported === true
+            ? `${loaderNames[loaderType]} 没有适用于 Minecraft ${gameVersion.id} 的版本，可改用原版、其他加载器或其他游戏版本`
+            : `${loaderNames[loaderType]} 暂不支持 Minecraft ${gameVersion.id}`;
         }
       } catch (error) {
         if (requestToken !== state.loaderLoadToken) return;

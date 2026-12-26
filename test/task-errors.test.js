@@ -33,15 +33,19 @@ test('task payloads redact credentials in messages and nested diagnostic details
   const error = new Error(`Bearer ${secrets[0]} access_token=${secrets[1]} refresh_token=${secrets[2]} `
     + `password=${secrets[3]} device_code=${secrets[4]} user_code=${secrets[5]}`);
   error.details = { accessToken: 'nested-access', authorization: 'nested-auth', deviceCode: 'nested-device',
+    apiKey: 123456789, client_secret: { nested: 'client-app-secret' }, cookie: 'sid=cookie-secret', signature: 987654321,
     request: { url: 'https://example.com/file?access_token=url-secret',
       failures: ['refresh_token=array-secret', 'ECONNRESET'] }, safeId: 123 };
   const payload = serializeTaskError(error);
   const encoded = JSON.stringify(payload);
-  for (const secret of [...secrets, 'nested-access', 'nested-auth', 'nested-device', 'url-secret', 'array-secret']) {
+  for (const secret of [...secrets, 'nested-access', 'nested-auth', 'nested-device', 'url-secret', 'array-secret',
+    '123456789', 'client-app-secret', 'cookie-secret', '987654321']) {
     assert.equal(encoded.includes(secret), false, `${secret} leaked`);
   }
   assert.match(encoded, /REDACTED/);
   assert.equal(payload.details.safeId, 123);
+  assert.equal(payload.details.apiKey, '[REDACTED]');
+  assert.equal(payload.details.signature, '[REDACTED]');
   assert.equal(payload.details.request.failures[1], 'ECONNRESET');
 });
 

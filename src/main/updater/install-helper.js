@@ -172,7 +172,8 @@ async function startInstallHelper({ record, store, platform, spawnProcess, paren
     return startWindowsHelper({ directory: record.stagingRoot, fileSystem: store.fs, spawnProcess, signal,
       makeScript: ({ readyPath, cancelPath }) => replacementScript(record.sourcePath, record.targetPath, parentPid, {
       backupPath: record.backupPath, journalPath: store.persistent ? store.filePath : null,
-      transactionId: record.id, ready: true, rollback, launchArguments, readyPath, cancelPath
+      transactionId: record.id, ready: true, rollback, launchArguments, readyPath, cancelPath,
+      expectedSha256: record.sha256
     }) });
   }
   const script = macReplacementScript(record, store.filePath, store.records.findIndex((entry) => entry.id === record.id), parentPid, { rollback, launchArguments });

@@ -1,7 +1,9 @@
 const { createGameLog } = require('../minecraft/game-log');
 
 async function createModule({ options }) {
-  const log = await createGameLog(options.gameDirectory, options.profileId, options.account);
+  const log = await createGameLog(options.gameDirectory, options.profileId, undefined, {
+    ...(options.redaction ? { redaction: options.redaction } : {})
+  });
   return {
     getPath: () => log.filePath,
     writeBatch: (batch, discard) => {

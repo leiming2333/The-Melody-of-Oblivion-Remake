@@ -60,14 +60,23 @@ async function collectPackages(directory, { selectedTargets = targets, includeAr
 
 async function verifyPatchManifest(directory, releaseManifest) {
   const manifestPath = path.join(directory, PATCH_MANIFEST_NAME);
-  const exists = await fs.stat(manifestPath).then(stat => stat.isFile(), () => false);
-  if (!exists) return null;
+  const manifestStat = await fs.stat(manifestPath).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  const expected = releaseManifest.patchManifest;
+  if (!manifestStat && expected === undefined) return null;
+  if (!manifestStat?.isFile()) throw new Error('Missing patch manifest');
+  const sha256 = await hashFile(manifestPath);
+  if (expected !== undefined && (expected?.size !== manifestStat.size || expected?.sha256 !== sha256)) {
+    throw new Error('Patch manifest does not match the release manifest');
+  }
   const value = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   const manifest = readPatchManifest(value, { currentTag: value?.from, targetTag: releaseManifest?.tag });
   const sidecar = await fs.readFile(path.join(directory, `${PATCH_MANIFEST_NAME}.sha256`), 'utf8')
     .catch(() => null);
   if (!sidecar) throw new Error(`Missing ${PATCH_MANIFEST_NAME}.sha256`);
-  if (sidecar !== `${await hashFile(manifestPath)}  ${PATCH_MANIFEST_NAME}\n`) {
+  if (sidecar !== `${sha256}  ${PATCH_MANIFEST_NAME}\n`) {
     throw new Error(`Invalid ${PATCH_MANIFEST_NAME}.sha256`);
   }
   const patches = manifest.sources.flatMap(source => source.patches);

@@ -36,9 +36,9 @@ async function readRange(handle, offset, length, archiveSize, signal) {
 function archiveEntryPath(name) {
   const normalized = name.replaceAll('\\', '/').replace(/^\/+/, '');
   const segments = normalized.split('/').filter((segment) => segment && segment !== '.');
-  if (normalized.includes('\0') || /^[A-Za-z]:/.test(normalized)
+  if (/[\u0000-\u001f\u007f]/.test(normalized) || /^[A-Za-z]:/.test(normalized)
     || segments.some((segment) => /[<>:"|?*]/.test(segment)
-      || /[. ]$/.test(segment) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))
+      || /[. ]$/.test(segment) || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(segment))
     || segments.some((segment) => segment === '..')) {
     throw new Error('整合包包含不安全的文件路径');
   }

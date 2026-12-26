@@ -1,4 +1,5 @@
 const { redactError } = require('../main/error-log');
+const { isSensitiveKey } = require('./redaction');
 
 function createTaskError(code, message, options = {}) {
   return Object.assign(new Error(message), { code, ...options });
@@ -11,7 +12,7 @@ function cleanDetails(value, depth = 0) {
   if (Array.isArray(value)) return value.slice(0, 50).map((item) => cleanDetails(item, depth + 1));
   if (typeof value !== 'object') return undefined;
   return Object.fromEntries(Object.entries(value).slice(0, 30).map(([key, item]) => [
-    key, /token|password|authorization|device.?code|user.?code/i.test(key)
+    key, isSensitiveKey(key) || /token|password|authorization|device.?code|user.?code|secret|api.?key|cookie|signature|passphrase|credential|private.?key/i.test(key)
       ? '[REDACTED]' : cleanDetails(item, depth + 1)
   ]));
 }
@@ -38,11 +39,18 @@ function taskFailure(error, context) {
 
 // Electron invoke rejections retain a message but discard custom Error fields.
 // Only failures use an envelope, preserving the existing successful return types.
+const TASK_HANDLER = Symbol.for('melody.ipcTaskHandler');
+
 function registerTaskHandler(ipcMain, channel, handler) {
-  ipcMain.handle(channel, async (...args) => {
+  const wrapped = async (...args) => {
     try { return await handler(...args); }
     catch (error) { return taskFailure(error, { phase: channel.split(':').at(-1) }); }
-  });
+  };
+  // The global sender guard runs before these handlers. Marking the wrapper
+  // lets a rejected sender still produce the task-error envelope the renderer
+  // expects instead of an opaque Electron invoke rejection.
+  wrapped[TASK_HANDLER] = true;
+  ipcMain.handle(channel, wrapped);
 }
 
-module.exports = { createTaskError, serializeTaskError, taskFailure, registerTaskHandler };
+module.exports = { createTaskError, serializeTaskError, taskFailure, registerTaskHandler, TASK_HANDLER };

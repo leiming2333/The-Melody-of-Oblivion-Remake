@@ -33,9 +33,7 @@ function createModule({ options, callMain, emit }) {
     install: () => manager.install(),
     cancel: () => manager.cancel(),
     confirmHealthy: () => manager.confirmHealthy(),
-    recover: (action) => manager.recover(action),
-    listHistory: () => manager.listHistory(),
-    cleanupHistory: (ids) => manager.cleanupHistory(ids)
+    recover: (action) => manager.recover(action)
   };
 }
 

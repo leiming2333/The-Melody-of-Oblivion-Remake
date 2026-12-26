@@ -66,6 +66,37 @@ test('oversized game arguments are never persisted in an argument file', async (
   assert.deepEqual(await fs.readdir(root), []);
 });
 
+test('a loader-controlled JVM argument can never persist substituted account secrets', async (t) => {
+  const root = await temporaryDirectory(t);
+  const token = 'private-jvm-token-0123456789';
+  const jvm = [`-Dloader.credential=${token}`, '-cp', path.join(root, 'library.jar'), '-Dpadding=' + 'a'.repeat(31000)];
+  const mainClass = 'loader.Main';
+  const nativeGameArgs = ['--accessToken', 'native-game-token-must-stay-in-memory'];
+  await assert.rejects(prepareJavaArguments({
+    javaExecutable: 'java.exe',
+    argumentsList: [...jvm, mainClass, ...nativeGameArgs],
+    jvmArgumentCount: jvm.length + 1, requiredJavaVersion: 21,
+    directory: root, platform: 'win32', javaDetails: { nativeEncoding: 'UTF-8' }, sensitiveValues: [token]
+  }), { code: 'ARGUMENT_FILE_CONTAINS_SECRET', phase: 'arguments', retryable: false });
+  assert.deepEqual(await fs.readdir(root), []);
+
+  const nativeGameToken = 'native-game-token-must-stay-in-memory';
+  const safeJvm = ['-Dloader.flag=ok', '-cp', path.join(root, 'library.jar'), '-Dpadding=' + 'a'.repeat(31000)];
+  const benign = await prepareJavaArguments({
+    javaExecutable: 'java.exe',
+    argumentsList: [...safeJvm, mainClass, '--accessToken', nativeGameToken],
+    jvmArgumentCount: safeJvm.length + 1, requiredJavaVersion: 21,
+    directory: root, platform: 'win32', javaDetails: { nativeEncoding: 'UTF-8' },
+    sensitiveValues: [token, nativeGameToken]
+  });
+  assert.equal(benign[0], '@' + path.join(root, 'arguments.txt'));
+  assert.equal(benign.at(-1), nativeGameToken);
+  const content = await fs.readFile(path.join(root, 'arguments.txt'), 'utf8');
+  assert.match(content, /-Dloader\.flag=ok/);
+  assert.equal(content.includes(nativeGameToken), false);
+  assert.equal(content.includes(token), false);
+});
+
 test('a path outside the Windows GBK repertoire fails without leaving a lossy argument file', async (t) => {
   const root = await temporaryDirectory(t, '旋律-😀-');
   await assert.rejects(prepareJavaArguments({ javaExecutable: 'java.exe', argumentsList: ['-Dlarge=' + 'a'.repeat(31000), 'Main'],

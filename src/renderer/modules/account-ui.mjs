@@ -1,7 +1,7 @@
 export function renderAccountList(context) {
   const { state, accountList, accountEmpty, skinUrlForAccount, applySkinAvatar, accountsApi,
     updateAccountCard, showToast, readableError, selectAccount, skinModelNames, setAccountSkinModel,
-    removeAccount } = context;
+    removeAccount, signOutAccount } = context;
   accountList.replaceChildren();
   accountEmpty.hidden = state.accountState.accounts.length > 0;
 
@@ -109,8 +109,9 @@ export function renderAccountList(context) {
 
     const selectButton = document.createElement('button');
     selectButton.type = 'button';
-    selectButton.textContent = !supported ? '不可用' : account.id === state.accountState.currentId ? '当前' : '使用';
-    selectButton.disabled = !supported || account.id === state.accountState.currentId;
+    const requiresLogin = Boolean(account.loginError || account.loginRequired);
+    selectButton.textContent = !supported ? '不可用' : requiresLogin ? '需重新登录' : account.id === state.accountState.currentId ? '当前' : '使用';
+    selectButton.disabled = !supported || requiresLogin || account.id === state.accountState.currentId;
     if (supported) selectButton.addEventListener('click', () => selectAccount(account.id));
     actions.append(selectButton);
 
@@ -123,6 +124,16 @@ export function renderAccountList(context) {
       skinButton.title = `切换为${skinModelNames[nextSkinModel]}`;
       skinButton.addEventListener('click', () => setAccountSkinModel(account.id, nextSkinModel));
       actions.append(skinButton);
+    }
+
+    if (['microsoft', 'yggdrasil'].includes(account.type) && !requiresLogin && typeof signOutAccount === 'function') {
+      const signOutButton = document.createElement('button');
+      signOutButton.type = 'button';
+      signOutButton.className = 'secondary-dialog-button';
+      signOutButton.textContent = '退出登录';
+      signOutButton.title = '清除本机保存的登录令牌与皮肤缓存，之后需要重新登录';
+      signOutButton.addEventListener('click', () => signOutAccount(account.id));
+      actions.append(signOutButton);
     }
 
     const removeButton = document.createElement('button');

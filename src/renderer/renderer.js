@@ -121,20 +121,15 @@ const downloadConcurrencySelect = document.querySelector('#downloadConcurrencySe
 const downloadSourceSelect = document.querySelector('#downloadSourceSelect');
 const autoUpdateCheck = document.querySelector('#autoUpdateCheck');
 const launcherUpdatePolicySelect = document.querySelector('#launcherUpdatePolicySelect');
-const launcherUpdateNotesSetting = document.querySelector('#launcherUpdateNotesSetting');
-const launcherUpdateNotes = document.querySelector('#launcherUpdateNotes');
 const launcherUpdateStatus = document.querySelector('#launcherUpdateStatus');
 const launcherUpdateProgress = document.querySelector('#launcherUpdateProgress');
 const launcherUpdateButton = document.querySelector('#launcherUpdateButton');
 const launcherUpdateCancelButton = document.querySelector('#launcherUpdateCancelButton');
 const launcherUpdateRecovery = document.querySelector('#launcherUpdateRecovery');
 const launcherUpdateRecoveryMessage = document.querySelector('#launcherUpdateRecoveryMessage');
+const launcherUpdateRollbackButton = document.querySelector('#launcherUpdateRollbackButton');
 const launcherUpdateRetryButton = document.querySelector('#launcherUpdateRetryButton');
 const launcherUpdateKeepButton = document.querySelector('#launcherUpdateKeepButton');
-const launcherHistorySetting = document.querySelector('#launcherHistorySetting');
-const launcherHistoryButton = document.querySelector('#launcherHistoryButton');
-const launcherHistoryList = document.querySelector('#launcherHistoryList');
-const launcherHistoryCleanupButton = document.querySelector('#launcherHistoryCleanupButton');
 const launcherVersionMeta = document.querySelector('#launcherVersionMeta');
 const updateStatusBadge = document.querySelector('#updateStatusBadge');
 const updateBadgeRefresh = document.querySelector('#updateBadgeRefresh');
@@ -230,11 +225,9 @@ async function withLauncherUpdateUi(callback) {
       createLauncherUpdateUi({ updaterApi, renderProgressBar, showToast, showProblem,
         elements: { launcherUpdateStatus, launcherVersionMeta, updateStatusBadge, updateStatusBadgeSvg,
           updateBadgeRefresh, updateBadgeCheck, updateBadgeDownload, updateBadgeError,
-          launcherUpdateProgress, launcherUpdateButton, launcherUpdateNotesSetting,
-          launcherUpdateNotes, settingsDialog, launcherUpdateCancelButton, launcherUpdateRecovery,
-          launcherUpdateRecoveryMessage, launcherUpdateRetryButton,
-          launcherUpdateKeepButton, launcherHistorySetting, launcherHistoryButton, launcherHistoryList,
-          launcherHistoryCleanupButton },
+          launcherUpdateProgress, launcherUpdateButton, settingsDialog, launcherUpdateCancelButton,
+          launcherUpdateRecovery, launcherUpdateRecoveryMessage, launcherUpdateRollbackButton,
+          launcherUpdateRetryButton, launcherUpdateKeepButton },
         ensureSettingsOpen
       })
     )).catch((error) => {
@@ -566,6 +559,21 @@ async function removeAccount(accountId) {
   }
 }
 
+async function signOutAccount(accountId) {
+  try {
+    if (!accountsApi?.signOut) {
+      showToast('当前版本不支持安全退出登录', true);
+      return;
+    }
+    accountState = await accountsApi.signOut(accountId);
+    updateAccountCard();
+    renderAccountList();
+    showToast('已退出登录，登录凭据与缓存已清除');
+  } catch (error) {
+    showProblem(error, '退出登录失败');
+  }
+}
+
 async function setAccountSkinModel(accountId, skinModel) {
   try {
     if (accountsApi?.setSkinModel) {
@@ -599,7 +607,7 @@ async function renderAccountList() {
       set accountState(value) { accountState = value; }
     }, accountList, accountEmpty, skinUrlForAccount, applySkinAvatar, accountsApi,
       updateAccountCard, showToast, readableError, selectAccount, skinModelNames,
-      setAccountSkinModel, removeAccount });
+      setAccountSkinModel, removeAccount, signOutAccount });
   } catch (error) {
     showToast('账户界面加载失败：' + readableError(error), true);
   }
@@ -1788,6 +1796,9 @@ function openActiveTask() {
   downloadStatus.scrollIntoView?.({ block: 'nearest' });
 }
 retryTaskButton.addEventListener('click', () => { void withModpackUi((ui) => ui.retry()); });
+document.querySelector('#chooseModpackButton')?.addEventListener('click', () => {
+  void withModpackUi((ui) => ui.chooseAndInstall());
+});
 
 addOfflineButton.addEventListener('click', addOfflineAccount);
 offlineNameInput.addEventListener('keydown', (event) => {

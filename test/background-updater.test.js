@@ -25,15 +25,13 @@ async function fixture(t, options = {}) {
   return { root, updater, events };
 }
 
-test('the real update worker initializes and serves development state and history without network access', async (t) => {
+test('the real update worker initializes and serves development state without network access', async (t) => {
   const { updater, events } = await fixture(t);
   assert.equal(updater.process.worker, null);
   assert.equal((await updater.initialize()).status, 'unavailable');
   assert.notEqual(updater.process.worker.child.pid, process.pid);
   assert.equal((await updater.check({ autoDownload: false })).status, 'unavailable');
   assert.equal(updater.publicState().currentVersion, '1.9.8');
-  assert.deepEqual(await updater.listHistory(), []);
-  assert.deepEqual(await updater.cleanupHistory([]), { removed: [], skipped: [] });
   assert.ok(events.some(([channel, value]) => channel === 'updater:state' && value.status === 'unavailable'));
 });
 
@@ -42,11 +40,18 @@ test('a crashed update worker clears cancellation state and the facade starts a 
   await updater.initialize();
   const firstPid = updater.process.worker.child.pid;
   updater.state = { ...updater.state, status: 'downloading', canCancel: true };
+  const helperEvents = [];
+  const helperController = new AbortController();
+  helperController.signal.addEventListener('abort', () => helperEvents.push('abort'));
+  updater.helpers.set('pending-helper', { controller: helperController,
+    child: { kill: () => helperEvents.push('kill') } });
   const stopped = once(updater.process, 'stopped');
   updater.process.worker.child.kill();
   await stopped;
   assert.equal(updater.publicState().status, 'error');
   assert.equal(updater.publicState().canCancel, false);
+  assert.deepEqual(helperEvents, ['abort', 'kill']);
+  assert.equal(updater.helpers.size, 0);
   assert.equal((await updater.initialize()).status, 'unavailable');
   assert.notEqual(updater.process.worker.child.pid, firstPid);
 });

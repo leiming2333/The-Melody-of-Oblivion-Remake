@@ -14,9 +14,13 @@ async function script(t, body) {
   return file;
 }
 
+const SAFE_STORAGE = `{ available: true, roundTrip: true,
+  backend: process.platform === 'linux' ? 'gnome_libsecret' : null }`;
+
 test('package verification requires a native packaged report, not just exit code zero', async t => {
   const valid = await script(t, `require('fs').writeFileSync(process.env.MELODY_SMOKE_RESULT,
-    JSON.stringify({ ok: true, startupReady: true, packaged: true, platform: process.platform, arch: process.arch, version: 'fixture' }));`);
+    JSON.stringify({ ok: true, startupReady: true, packaged: true, platform: process.platform, arch: process.arch,
+      version: 'fixture', safeStorage: ${SAFE_STORAGE} }));`);
   assert.equal((await verify(process.execPath, [valid])).ok, true);
   const missing = await script(t, 'process.exit(0);');
   await assert.rejects(verify(process.execPath, [missing]), /ENOENT/);
@@ -43,7 +47,8 @@ test('package verification rejects failed and stalled binaries', async t => {
 test('package verification checks the requested artifact architecture when the host can run another architecture', async t => {
   const reportedArch = process.arch === 'ia32' ? 'x64' : 'ia32';
   const binary = await script(t, `require('fs').writeFileSync(process.env.MELODY_SMOKE_RESULT,
-    JSON.stringify({ ok: true, startupReady: true, packaged: true, platform: process.platform, arch: '${reportedArch}' }));`);
+    JSON.stringify({ ok: true, startupReady: true, packaged: true, platform: process.platform, arch: '${reportedArch}',
+      safeStorage: ${SAFE_STORAGE} }));`);
   await assert.rejects(verify(process.execPath, [binary]), /does not match/);
   assert.equal((await verify(process.execPath, [binary], { expectedArch: reportedArch })).arch, reportedArch);
   const wrongPlatform = await script(t, `require('fs').writeFileSync(process.env.MELODY_SMOKE_RESULT,
@@ -53,13 +58,33 @@ test('package verification checks the requested artifact architecture when the h
 
 test('package verification rejects an incorrect embedded version and saves evidence bound to the final artifact', async t => {
   const binary = await script(t, `require('fs').writeFileSync(process.env.MELODY_SMOKE_RESULT,
-    JSON.stringify({ ok: true, startupReady: true, packaged: true, platform: process.platform, arch: process.arch, version: '1.2.3' }));`);
+    JSON.stringify({ ok: true, startupReady: true, packaged: true, platform: process.platform, arch: process.arch, version: '1.2.3',
+      safeStorage: ${SAFE_STORAGE} }));`);
   await assert.rejects(verify(process.execPath, [binary], { expectedVersion: '1.2.4' }), /does not match/);
   const reportPath = path.join(path.dirname(binary), 'report.json');
   const report = await verify(process.execPath, [binary], { expectedVersion: '1.2.3', reportPath, artifactPath: binary });
   assert.equal(report.artifact, path.basename(binary));
   assert.match(report.artifactSha256, /^[a-f\d]{64}$/);
   assert.deepEqual(JSON.parse(await fs.readFile(reportPath)), report);
+});
+
+test('package verification rejects a packaged report without a protected safeStorage round-trip', async t => {
+  const cases = [
+    [undefined, /safeStorage/],
+    ['{ available: false, roundTrip: false, backend: null }', /safeStorage/],
+    ['{ available: true, roundTrip: false, backend: null }', /safeStorage/]
+  ];
+  for (const [storage, pattern] of cases) {
+    const field = storage === undefined ? '' : `, safeStorage: ${storage}`;
+    const binary = await script(t, `require('fs').writeFileSync(process.env.MELODY_SMOKE_RESULT,
+      JSON.stringify({ ok: true, startupReady: true, packaged: true, platform: process.platform, arch: process.arch${field} }));`);
+    await assert.rejects(verify(process.execPath, [binary]), pattern);
+  }
+  const { hasAcceptedSafeStorage } = require('../scripts/verify-packaged.cjs');
+  assert.equal(hasAcceptedSafeStorage({ platform: 'linux', safeStorage: { available: true, roundTrip: true, backend: 'basic_text' } }), false);
+  assert.equal(hasAcceptedSafeStorage({ platform: 'linux', safeStorage: { available: true, roundTrip: true, backend: 'gnome_libsecret' } }), true);
+  assert.equal(hasAcceptedSafeStorage({ platform: 'win32', safeStorage: { available: true, roundTrip: true, backend: null } }), true);
+  assert.equal(hasAcceptedSafeStorage({ platform: 'darwin', safeStorage: { available: true, roundTrip: true, backend: 'basic_text' } }), true);
 });
 
 test('upgrade failure report preserves the original error when journals are locked, malformed or unreadable', async t => {

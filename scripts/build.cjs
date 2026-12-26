@@ -8,6 +8,7 @@ const { createDownloadArchive } = require('./download-archive.cjs');
 const { hashFile } = require('./release-assets.cjs');
 const { versions, assertToolchain } = require('./toolchain.cjs');
 const { platformSigningArguments, sanitizeSigningEnvironment } = require('./platform-signing.cjs');
+const { verifyPlatformSignature } = require('./verify-platform-signing.cjs');
 const root = path.resolve(__dirname, '..');
 
 function selectTarget(args, host = { platform: process.platform, arch: process.arch }) {
@@ -26,6 +27,33 @@ function selectTarget(args, host = { platform: process.platform, arch: process.a
   const target = targets.find(item => requested ? item.id === requested : item.platform === platform && item.arch === arch);
   if (!target) throw new Error('Unsupported build target');
   return fixture ? { ...target, fixtureVersion: '0.0.0', output: `release/upgrade-fixtures/${target.id}` } : target;
+}
+
+function requiresPlatformSignatureVerification(target, env = process.env) {
+  return env.MELODY_REQUIRE_CODE_SIGNING === 'true'
+    && ['win32', 'darwin'].includes(target.platform)
+    && !target.fixtureVersion;
+}
+
+async function createPlatformSignatureReport({ target, env = process.env, artifactPaths = [], verify = verifyPlatformSignature }) {
+  if (!requiresPlatformSignatureVerification(target, env)) {
+    return { required: false, verified: false, skipped: true };
+  }
+  return verify({ platform: target.platform, artifactPaths, env });
+}
+
+async function findMacAppBundles(directory) {
+  const bundles = [];
+  const visit = async current => {
+    for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      if (entry.name.endsWith('.app')) bundles.push(full);
+      else await visit(full);
+    }
+  };
+  await visit(directory);
+  return bundles.sort();
 }
 
 function run(command, args, options = {}) {
@@ -72,6 +100,12 @@ async function build(args = process.argv.slice(2)) {
   const packagePath = path.join(output, target.filename);
   const stat = await fs.stat(packagePath);
   if (!stat.isFile() || stat.size === 0) throw new Error('Build did not produce the expected nonempty package');
+  const signatureRequired = requiresPlatformSignatureVerification(target, signingEnvironment);
+  const artifactPaths = signatureRequired
+    ? target.platform === 'win32' ? [packagePath] : await findMacAppBundles(output)
+    : [];
+  const platformSignature = await createPlatformSignatureReport({ target, env: signingEnvironment, artifactPaths });
+  if (signatureRequired && !platformSignature.verified) throw new Error('Platform signature verification did not confirm the package');
   const { createHash } = require('node:crypto');
   const metadata = {
     schemaVersion: 1, target: target.id, version: target.fixtureVersion || pkg.version, isUpgradeFixture: Boolean(target.fixtureVersion),
@@ -81,7 +115,8 @@ async function build(args = process.argv.slice(2)) {
     runner: { label: process.env.GITHUB_ACTIONS ? target.runner : 'local', os: process.platform, arch: process.arch,
       image: process.env.ImageOS || null, imageVersion: process.env.ImageVersion || null },
     filename: target.filename, size: stat.size,
-    sha256: await hashFile(packagePath)
+    sha256: await hashFile(packagePath),
+    platformSignature
   };
   if (!target.fixtureVersion && target.archiveFilename !== target.filename) {
     const archive = path.join(output, target.archiveFilename);
@@ -93,4 +128,6 @@ async function build(args = process.argv.slice(2)) {
 }
 
 if (require.main === module) build().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { selectTarget, build };
+module.exports = {
+  selectTarget, build, requiresPlatformSignatureVerification, createPlatformSignatureReport, findMacAppBundles
+};

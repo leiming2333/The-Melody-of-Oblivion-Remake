@@ -53,7 +53,7 @@ test('Microsoft account IPC forwards owned login sessions, progress and cancella
     clipboard: { writeText: (code) => copied.push(code) },
     shell: { openExternal: async (url) => opened.push(url) }
   });
-  for (const channel of ['begin-microsoft', 'complete-microsoft', 'copy-microsoft-code', 'cancel-microsoft', 'get-state', 'add-offline', 'login-littleskin', 'select', 'set-skin-model', 'rename', 'refresh-skin', 'remove']) {
+  for (const channel of ['begin-microsoft', 'complete-microsoft', 'copy-microsoft-code', 'cancel-microsoft', 'get-state', 'add-offline', 'login-littleskin', 'select', 'set-skin-model', 'rename', 'refresh-skin', 'remove', 'sign-out']) {
     assert.equal(handlers.has(`accounts:${channel}`), true);
   }
   assert.equal(await invoke('accounts:begin-microsoft', sender), loginResult);
@@ -124,6 +124,16 @@ test('offline account IPC preserves encrypted historical Microsoft accounts and 
   assert.equal(persisted.includes(legacy.accessToken), false);
   assert.equal(persisted.includes(legacy.microsoftRefreshToken), false);
   assert.match(persisted, /encoded:/);
+  const signedOut = await invoke('accounts:sign-out', {}, microsoftId);
+  assert.equal(signedOut.currentId, null);
+  assert.equal(signedOut.accounts[0].loginRequired, true);
+  assert.equal(signedOut.accounts[0].accessToken, undefined);
+  for (const savedFile of [filePath, `${filePath}.bak`]) {
+    const saved = JSON.parse(await fs.readFile(savedFile, 'utf8'));
+    assert.equal(saved.accounts[0].loginRequired, 'signed-out');
+    assert.equal(saved.accounts[0].accessToken, undefined);
+    assert.equal(saved.accounts[0].microsoftRefreshToken, undefined);
+  }
 });
 
 test('LittleSkin IPC returns the automatic login result without registering unused profile sessions', async () => {

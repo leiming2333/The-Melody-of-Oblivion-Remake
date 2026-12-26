@@ -6,9 +6,18 @@ const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, safeStorage, shell } = require('electron');
 const { createLazyServices } = require('./lazy-services');
 const { registerTaskHandler } = require('../shared/task-errors');
+const { releasePageTarget } = require('./external-links');
+const { hardenWindowContents } = require('./window-security');
+const { createSenderValidator, guardIpcMain } = require('./ipc-sender');
+const { guardIpcContracts } = require('../shared/ipc-contract');
 // loadFile and pathToFileURL encode '~' differently, including Windows 8.3
 // paths. Navigate to the exact URL used by the trusted-document checks.
 const rendererUrl = pathToFileURL(path.join(__dirname, '../renderer/index.html')).href;
+const trustedSender = createSenderValidator({ BrowserWindow, rendererUrl });
+// Guard every channel registered below, including startup/diagnostics and all
+// lazy service IPC. Do this before any ipcMain.handle/on registration.
+guardIpcMain(ipcMain, trustedSender);
+guardIpcContracts(ipcMain);
 
 const isSmokeTest = process.argv.includes('--smoke-test');
 const smokeResultArgument = isSmokeTest && process.argv.find((argument) => argument.startsWith('--smoke-result='));
@@ -159,6 +168,7 @@ function createWindow() {
       backgroundThrottling: !isSmokeTest
     }
   });
+  hardenWindowContents(mainWindow.webContents, { rendererUrl, shell });
 
   let resolveShown;
   windowHealth.track(mainWindow);
@@ -250,9 +260,29 @@ function createWindow() {
         for (const name of ['settings.json', 'accounts.json']) {
           JSON.parse(await fileSystem.readFile(path.join(app.getPath('userData'), name), 'utf8'));
         }
+        // Real packaged backend acceptance: the smoke report must prove that
+        // OS-protected storage encrypted and decrypted a value, and that Linux
+        // did not silently fall back to basic_text.
+        let safeStorageReport;
+        try {
+          const available = safeStorage.isEncryptionAvailable();
+          const backend = typeof safeStorage.getSelectedStorageBackend === 'function'
+            ? safeStorage.getSelectedStorageBackend() : null;
+          let roundTrip = false;
+          if (available) {
+            const probe = `melody-safe-storage-${require('node:crypto').randomUUID()}`;
+            const encrypted = safeStorage.encryptString(probe);
+            roundTrip = Buffer.isBuffer(encrypted) && encrypted.length > 0
+              && safeStorage.decryptString(encrypted) === probe;
+          }
+          safeStorageReport = { available: Boolean(available), backend: backend ?? null, roundTrip };
+        } catch (error) {
+          safeStorageReport = { available: false, backend: null, roundTrip: false, error: error.message };
+        }
         if (smokeResultPath) {
           await fileSystem.writeFile(smokeResultPath, JSON.stringify({
-            ok: true, startupReady: true, packaged: app.isPackaged, platform: process.platform, arch: process.arch, version: app.getVersion()
+            ok: true, startupReady: true, packaged: app.isPackaged, platform: process.platform, arch: process.arch,
+            version: app.getVersion(), safeStorage: safeStorageReport
           }));
         }
         console.log('SMOKE_TEST_OK');
@@ -307,7 +337,7 @@ const services = createLazyServices({
       ipcMain,
       settingsStore: getSettingsStore(),
       shell,
-      onUpdateAvailable: (version, releaseUrl, autoDownload) => {
+      onUpdateAvailable: (version, _releaseUrl, autoDownload) => {
         const detail = autoDownload
           ? `新版本 v${version} 已发布，启动器正在后台下载更新。`
           : `新版本 v${version} 已发布，可在「启动器设置」中查看更新日志并下载。`;
@@ -327,9 +357,8 @@ const services = createLazyServices({
           cancelId: 0,
           noLink: true
         }).then(({ response }) => {
-          if (response === 1 && releaseUrl) {
-            shell.openExternal(releaseUrl);
-          }
+          const target = response === 1 ? releasePageTarget(version) : null;
+          if (target) void shell.openExternal(target).catch(() => {});
         }).catch(() => {});
       },
       onUpdateReady: (version, installAction) => {

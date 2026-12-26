@@ -19,6 +19,7 @@ const {
   MIRROR_QUARANTINE_FAILURES,
   MIRROR_SEGMENT_CONCURRENCY,
   MinecraftDownloader,
+  SLOW_THRESHOLD_CONCURRENCY_FLOOR_BYTES_PER_SECOND,
   createDownloadProgressTracker,
   createDownloadSegments,
   downloadFile,
@@ -27,7 +28,8 @@ const {
   mavenPathFromName,
   resetMirrorDownloadState,
   runPool,
-  safePath
+  safePath,
+  slowThresholdFor
 } = require('../src/main/minecraft/downloader');
 const {
   MinecraftLoaderManager,
@@ -675,6 +677,25 @@ test('唯一地址停滞时结束下载并清理临时文件', { timeout: 5000 }
   }), /下载连接长时间无数据/);
   await assert.rejects(fs.stat(destination), { code: 'ENOENT' });
   await assert.rejects(fs.stat(`${destination}.part`), { code: 'ENOENT' });
+});
+
+test('慢速阈值按并发数缩放，避免高并发把正常线路误判为过慢', () => {
+  const base = 96 * 1024;
+  // 单路：保持原始阈值，慢速切换仍然灵敏。
+  assert.equal(slowThresholdFor(base, 1), base);
+  assert.equal(slowThresholdFor(base, undefined), base);
+  assert.equal(slowThresholdFor(base, 0), base);
+  // 32 路并发时，单连接只分到约 1/32 带宽，阈值同步缩小，但不会低于绝对下限。
+  assert.equal(slowThresholdFor(base, 32),
+    Math.max(SLOW_THRESHOLD_CONCURRENCY_FLOOR_BYTES_PER_SECOND, Math.round(base / 32)));
+  // 并发越高阈值越低，但保留绝对下限，不会退化成永远不触发。
+  assert.equal(slowThresholdFor(base, 1024), SLOW_THRESHOLD_CONCURRENCY_FLOOR_BYTES_PER_SECOND);
+  assert.ok(slowThresholdFor(base, 1024) > 0);
+  // 真实场景：1 MB/s 线路 32 路并发时每路约 32 KB/s，旧阈值(96 KB/s)会误判，
+  // 新阈值(3 KB/s)不会。
+  const perConnection = (1024 * 1024) / 32;
+  assert.ok(perConnection < slowThresholdFor(base, 1), '旧阈值会把正常并发判为过慢');
+  assert.ok(perConnection > slowThresholdFor(base, 32), '新阈值不应误伤正常并发');
 });
 
 test('持续有数据的慢速连接可以超过无数据超时完成下载', { timeout: 15000 }, async (t) => {

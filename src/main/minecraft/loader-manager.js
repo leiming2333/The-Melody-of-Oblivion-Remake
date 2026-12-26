@@ -80,6 +80,7 @@ class MinecraftLoaderManager extends MinecraftLoaderCatalog {
         ...task,
         signal: poolSignal,
         segmentConcurrency: this.segmentConcurrency,
+        concurrency: Math.min(this.concurrency, Math.max(tasks.length, 1)),
         ...progressTracker.hooks(task)
       });
       progressTracker.complete(
@@ -157,6 +158,7 @@ class MinecraftLoaderManager extends MinecraftLoaderCatalog {
         ...task,
         signal: poolSignal,
         segmentConcurrency: this.segmentConcurrency,
+        concurrency: Math.min(this.concurrency, Math.max(dependencyTasks.length, 1)),
         ...dependencyProgress.hooks(task)
       });
       dependencyProgress.complete(task, downloaded);
@@ -348,6 +350,7 @@ class MinecraftLoaderManager extends MinecraftLoaderCatalog {
 module.exports = {
   FABRIC_META_BASES: catalog.FABRIC_META_BASES,
   FORGE_METADATA_PATH: catalog.FORGE_METADATA_PATH,
+  LOADER_METADATA_TIMEOUT_MS: catalog.LOADER_METADATA_TIMEOUT_MS,
   LOADER_TYPES: catalog.LOADER_TYPES,
   MinecraftLoaderManager,
   NEOFORGE_METADATA_PATH: catalog.NEOFORGE_METADATA_PATH,

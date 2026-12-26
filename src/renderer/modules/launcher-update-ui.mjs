@@ -3,22 +3,10 @@ export function createLauncherUpdateUi(context) {
     ensureSettingsOpen } = context;
   const { launcherUpdateStatus, launcherVersionMeta, updateStatusBadge, updateStatusBadgeSvg,
     updateBadgeRefresh, updateBadgeCheck, updateBadgeDownload, updateBadgeError,
-    launcherUpdateProgress, launcherUpdateButton, launcherUpdateNotesSetting,
-    launcherUpdateNotes, settingsDialog } = elements;
+    launcherUpdateProgress, launcherUpdateButton, settingsDialog } = elements;
   const { launcherUpdateCancelButton, launcherUpdateRecovery, launcherUpdateRecoveryMessage,
-    launcherUpdateRetryButton, launcherUpdateKeepButton,
-    launcherHistorySetting, launcherHistoryButton, launcherHistoryList, launcherHistoryCleanupButton } = elements;
+    launcherUpdateRollbackButton, launcherUpdateRetryButton, launcherUpdateKeepButton } = elements;
   let currentState = { status: 'idle', progress: 0, installAction: null, message: '尚未检查更新' };
-
-  function renderNotes(state) {
-    if (!launcherUpdateNotesSetting || !launcherUpdateNotes) return;
-    const notes = typeof state.releaseNotes === 'string' && state.releaseNotes.trim()
-      ? state.releaseNotes : '';
-    const visible = Boolean(notes)
-      && ['available', 'downloading', 'verifying', 'downloaded', 'error'].includes(state.status);
-    launcherUpdateNotesSetting.hidden = !visible;
-    if (visible) launcherUpdateNotes.textContent = notes;
-  }
 
   function render(state = currentState) {
     const downloadFailed = state.status === 'error'
@@ -30,6 +18,8 @@ export function createLauncherUpdateUi(context) {
       || ['available', 'downloading', 'verifying', 'downloaded'].includes(state.status);
     const isCurrent = state.status === 'current';
     const hasError = state.status === 'error';
+    const confirmedRollback = Boolean(state.rollbackAvailable && state.rollbackVersion)
+      && !state.recovery && ['current', 'idle'].includes(state.status);
     updateStatusBadge.classList.toggle('has-update', hasUpdate);
     updateStatusBadge.classList.toggle('is-current', isCurrent);
     updateStatusBadge.classList.toggle('has-error', hasError);
@@ -66,17 +56,24 @@ export function createLauncherUpdateUi(context) {
       launcherUpdateCancelButton.textContent = state.status === 'cancelling' ? '正在取消…' : '取消';
     }
     if (launcherUpdateRecovery) {
-      launcherUpdateRecovery.hidden = !state.recovery;
-      launcherUpdateRecoveryMessage.textContent = state.recovery?.message ?? '';
+      launcherUpdateRecovery.hidden = !state.recovery && !confirmedRollback;
+      launcherUpdateRecoveryMessage.textContent = state.recovery?.message
+        ?? (confirmedRollback
+          ? `当前版本运行正常。可回滚到上一版本 ${state.rollbackVersion}；游戏数据与存档不会受影响。`
+          : '');
       const actions = state.recovery?.actions ?? [];
       for (const [button, action] of [[launcherUpdateRetryButton, 'retry'],
         [launcherUpdateKeepButton, 'keep-current']]) {
         button.hidden = !actions.includes(action);
         button.disabled = ['preparing', 'installing', 'cancelling'].includes(state.status);
       }
+      if (launcherUpdateRollbackButton) {
+        launcherUpdateRollbackButton.hidden = !actions.includes('rollback') && !confirmedRollback;
+        launcherUpdateRollbackButton.textContent = state.rollbackVersion
+          ? `回滚到 ${state.rollbackVersion}` : '回滚到上一版';
+        launcherUpdateRollbackButton.disabled = ['preparing', 'installing', 'cancelling'].includes(state.status);
+      }
     }
-    if (launcherHistorySetting) launcherHistorySetting.hidden = state.platform !== 'win32';
-    renderNotes(state);
     if (downloadFailed) {
       showToast(`下载失败：${state.message ?? '启动器更新下载失败'}`, true);
       showProblem({ message: state.message, code: state.errorCode }, '启动器更新未完成', { domain: 'update', retry: handle });
@@ -123,52 +120,17 @@ export function createLauncherUpdateUi(context) {
   }
 
   async function recover(action) {
-    if (!['retry', 'keep-current'].includes(action)) return;
+    if (!['retry', 'rollback', 'keep-current'].includes(action)) return;
     try {
       const result = await updaterApi.recover(action);
       if (result?.status) render(result);
     } catch (error) { showProblem(error, '更新恢复未完成', { domain: 'update' }); }
   }
 
-  async function loadHistory() {
-    try {
-      const result = await updaterApi.listHistory();
-      const files = Array.isArray(result) ? result : result.files ?? [];
-      launcherHistoryList.replaceChildren();
-      launcherHistoryList.hidden = false;
-      launcherHistoryCleanupButton.hidden = files.length === 0;
-      if (!files.length) {
-        const empty = document.createElement('li'); empty.textContent = '没有可手动清理的历史更新文件';
-        launcherHistoryList.append(empty);
-      }
-      for (const file of files) {
-        const row = document.createElement('li'); const label = document.createElement('label');
-        const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = file.id;
-        const text = document.createElement('span'); text.textContent = file.name ?? file.path;
-        const detail = document.createElement('small');
-        detail.textContent = `${file.path ?? ''} · ${((file.size ?? 0) / 1048576).toFixed(1)} MB`;
-        text.append(detail); label.append(checkbox, text); row.append(label); launcherHistoryList.append(row);
-      }
-    } catch (error) { showProblem(error, '读取历史更新文件失败', { domain: 'update' }); }
-  }
-
-  async function cleanupHistory() {
-    const ids = [...launcherHistoryList.querySelectorAll('input:checked')].map((input) => input.value);
-    if (!ids.length) { showToast('请先勾选需要回收的旧文件'); return; }
-    launcherHistoryCleanupButton.disabled = true;
-    try {
-      const result = await updaterApi.cleanupHistory(ids);
-      showToast(result?.skipped?.length ? '部分文件已变化或无法回收，可重新查看后重试' : '已将选中的历史文件移入回收站');
-      await loadHistory();
-    } catch (error) { showProblem(error, '回收旧文件失败', { domain: 'update' }); }
-    finally { launcherHistoryCleanupButton.disabled = false; }
-  }
-
   launcherUpdateCancelButton?.addEventListener('click', () => { void cancel(); });
+  launcherUpdateRollbackButton?.addEventListener('click', () => { void recover('rollback'); });
   launcherUpdateRetryButton?.addEventListener('click', () => { void recover('retry'); });
   launcherUpdateKeepButton?.addEventListener('click', () => { void recover('keep-current'); });
-  launcherHistoryButton?.addEventListener('click', () => { void loadHistory(); });
-  launcherHistoryCleanupButton?.addEventListener('click', () => { void cleanupHistory(); });
 
-  return { render, handle, openSettings, handleFromBadge, cancel, recover, loadHistory, cleanupHistory };
+  return { render, handle, openSettings, handleFromBadge, cancel, recover };
 }

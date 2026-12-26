@@ -29,6 +29,15 @@ function externalLinkTarget(value) {
   }
 }
 
+// Update notifications must not open Release metadata's html_url directly:
+// that field can come from a third-party API mirror. Build the canonical page
+// from the already validated semantic version instead.
+function releasePageTarget(version) {
+  const normalized = String(version ?? '').replace(/^v/i, '');
+  if (!/^\d+\.\d+\.\d+$/.test(normalized)) return null;
+  return `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v${normalized}`;
+}
+
 function createExternalLinkHandler({ shell, BrowserWindow, rendererUrl }) {
   return async (event, value) => {
     if (event.senderFrame !== event.sender.mainFrame
@@ -41,4 +50,4 @@ function createExternalLinkHandler({ shell, BrowserWindow, rendererUrl }) {
   };
 }
 
-module.exports = { externalLinkTarget, createExternalLinkHandler };
+module.exports = { externalLinkTarget, releasePageTarget, createExternalLinkHandler };

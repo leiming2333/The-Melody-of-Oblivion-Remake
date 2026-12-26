@@ -24,15 +24,17 @@ jobs:
       smoke: ${{ steps.matrix.outputs.smoke }}
       has_smoke: ${{ steps.matrix.outputs.has_smoke }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26.10.0
       - id: matrix
         run: node scripts/ci-matrix.cjs
+      - name: Verify release version consistency
+        run: npm run verify:version
       - name: Verify release tag
         if: github.ref_type == 'tag'
-        run: node -e "require('./scripts/release-assets.cjs').assertTag(process.env.GITHUB_REF_NAME, require('./package.json').version)"
+        run: npm run verify:version -- --tag "$GITHUB_REF_NAME"
       - name: Verify release signing key before building
         if: github.ref_type == 'tag'
         env:
@@ -47,7 +49,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.targets.outputs.build) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/setup-toolchain
       - run: npm run check
       - run: npm test
@@ -61,7 +63,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           MELODY_REQUIRE_CODE_SIGNING: ${{ vars.MELODY_REQUIRE_CODE_SIGNING || 'false' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.artifact }}
           path: |
@@ -81,31 +83,21 @@ jobs:
     needs: [targets, build, smoke]
     if: ${{ !cancelled() && needs.build.result == 'success' && (needs.smoke.result == 'success' || (needs.targets.outputs.has_smoke == 'false' && needs.smoke.result == 'skipped')) }}
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
     env:
       RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/setup-toolchain
         with:
           omit-dev: 'true'
           skip-electron: 'true'
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-input
-          pattern: dist-*
-      - uses: actions/download-artifact@v4
-        if: needs.targets.outputs.has_smoke == 'true'
-        with:
-          path: smoke-input
-          pattern: smoke-*
-      - name: Verify selected packages and build manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -z "$RELEASE_TAG" ]; then export RELEASE_TAG=$(node -p "'v' + require('./package.json').version"); fi
-          mkdir -p smoke-input
-          node scripts/release-assets.cjs release-input release-verified smoke-input
-      - name: Find previous stable release for delta patches
+      - name: Restore verified bundle for a published release
+        id: published
         if: github.ref_type == 'tag'
         shell: bash
         env:
@@ -113,17 +105,50 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft,assets \
+          if ! gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft \
             > "$RUNNER_TEMP/current-release.json" 2>/dev/null; then
-            if ! jq -e '.isDraft == true' "$RUNNER_TEMP/current-release.json" >/dev/null; then
-              if jq -e '[.assets[].name] | index("patch-manifest.json")' "$RUNNER_TEMP/current-release.json" >/dev/null; then
-                gh release download "$RELEASE_TAG" --repo "$GH_REPO" --dir release-verified \
-                  --pattern 'patch-manifest.json*' --pattern 'patch-*'
-              fi
-              echo '::notice::A published release already exists; skipping delta regeneration.'
-              exit 0
-            fi
+            exit 0
           fi
+          if ! jq -e '.isDraft == false' "$RUNNER_TEMP/current-release.json" >/dev/null; then
+            exit 0
+          fi
+          gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=verified-release-bundle" \
+            > "$RUNNER_TEMP/current-artifacts.json"
+          if jq -e '.artifacts | any(.name == "verified-release-bundle" and .expired == false)' \
+            "$RUNNER_TEMP/current-artifacts.json" >/dev/null; then
+            echo 'reuse=true' >> "$GITHUB_OUTPUT"
+          else
+            node scripts/download-release-for-sync.cjs release-verified
+            rm -- release-verified/release.json
+          fi
+          echo 'exists=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.published.outputs.exists != 'true'
+        with:
+          path: release-input
+          pattern: dist-*
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.published.outputs.exists != 'true' && needs.targets.outputs.has_smoke == 'true'
+        with:
+          path: smoke-input
+          pattern: smoke-*
+      - name: Verify selected packages and build manifest
+        if: steps.published.outputs.exists != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_TAG" ]; then export RELEASE_TAG=$(node -p "'v' + require('./package.json').version"); fi
+          mkdir -p smoke-input
+          node scripts/release-assets.cjs release-input release-verified smoke-input
+      - name: Find previous stable release for delta patches
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL || vars.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
           PREVIOUS_RELEASES=$(gh api "repos/$GH_REPO/releases?per_page=30" \
             --jq "[.[] | select(.draft == false and .prerelease == false and .tag_name != \"$RELEASE_TAG\")][0:3] | .[].tag_name")
           if [ -z "$PREVIOUS_RELEASES" ]; then
@@ -136,9 +161,30 @@ jobs:
             gh release download "$previous" --repo "$GH_REPO" --dir "previous-release/$previous" \
               --pattern '*-Windows-*.exe' --pattern '*-Linux-*.AppImage' \
               --pattern '*-macOS-*.zip' --pattern 'release-manifest.json'
+            directory="previous-release/$previous"
+            r2_base="${R2_PUBLIC_BASE_URL:-https://downloads.melodyoblivion.xyz}"
+            blob_base="https://4rgpxcwwpeiy2uij.public.blob.vercel-storage.com"
+            jq -r '.assets[] | select(.name | test("^The-Melody-of-Oblivion-Remake-macOS-(x64|arm64)[.]zip$"))
+              | select(.sha256 | test("^[a-f0-9]{64}$")) | [.name, .sha256, .size] | @tsv' "$directory/release-manifest.json" \
+              | while IFS=$'\t' read -r name checksum size; do
+                  file="$directory/$name"
+                  [ ! -f "$file" ] || continue
+                  for base in "$r2_base" "$blob_base"; do
+                    if curl --fail --silent --show-error --retry 2 --connect-timeout 15 --max-time 180 \
+                      --max-filesize "$size" --output "$file.part" "${base%/}/releases/$previous/$name" \
+                      && printf '%s  %s\n' "$checksum" "$file.part" | sha256sum --check --status; then
+                      mv -- "$file.part" "$file"
+                      break
+                    fi
+                    rm -f -- "$file.part"
+                  done
+                  if [ ! -f "$file" ]; then
+                    echo "::warning::No verified macOS baseline for $previous ($name)."
+                  fi
+                done
           done <<< "$PREVIOUS_RELEASES"
       - name: Generate and verify delta patches
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -157,11 +203,65 @@ jobs:
           chmod +x "$BIN"
           ZIG_BSDIFF="$BIN" node scripts/build-patches.cjs release-verified previous-release
       - name: Sign verified release assets
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
         env:
           MELODY_RELEASE_SIGNING_KEY: ${{ secrets.MELODY_RELEASE_SIGNING_KEY }}
         run: node scripts/sign-release.cjs release-verified
-      - uses: actions/upload-artifact@v4
+      - name: Generate deterministic CycloneDX SBOM
+        if: steps.published.outputs.exists != 'true'
+        run: node scripts/generate-sbom.cjs release-verified/sbom.cdx.json
+      - name: Sign SBOM and verified release assets
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
+        env:
+          MELODY_RELEASE_SIGNING_KEY: ${{ secrets.MELODY_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-release.cjs release-verified
+      - name: Resolve attestation subjects
+        id: attest-subjects
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo 'packages<<MELODY_ATTEST_EOF'
+            jq -r '.assets[] | select(.archiveOf == null) | "release-verified/" + .name' release-verified/release-manifest.json
+            echo 'MELODY_ATTEST_EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance for final packages
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ steps.attest-subjects.outputs.packages }}
+      - name: Attest SBOM for final packages
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4
+        with:
+          subject-path: ${{ steps.attest-subjects.outputs.packages }}
+          sbom-path: release-verified/sbom.cdx.json
+      - name: Attest build provenance for SBOM and release manifest
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            release-verified/sbom.cdx.json
+            release-verified/release-manifest.json
+            release-verified/SHA256SUMS
+      - name: Verify release attestations
+        if: github.ref_type == 'tag' && steps.published.outputs.exists != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          jq -r '.assets[] | select(.archiveOf == null) | "release-verified/" + .name' release-verified/release-manifest.json |
+            while IFS= read -r subject; do
+              gh attestation verify "$subject" --repo "$GH_REPO"
+            done
+          gh attestation verify release-verified/sbom.cdx.json --repo "$GH_REPO"
+          gh attestation verify release-verified/release-manifest.json --repo "$GH_REPO"
+          gh attestation verify release-verified/SHA256SUMS --repo "$GH_REPO"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.published.outputs.reuse != 'true'
         with:
           name: verified-release-bundle
           path: release-verified/*
@@ -182,17 +282,17 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/setup-toolchain
         with:
           omit-dev: 'true'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: verified-release-bundle
           path: release-published
-      - name: Publish verified draft or verify immutable existing release
-        run: node scripts/publish-release.cjs release-published
-      - name: Sync verified packages and download ZIPs to R2, with Blob fallback
+      - name: Prepare and verify GitHub release assets
+        run: node scripts/publish-release.cjs release-published --draft-only
+      - name: Sync verified release assets to object storage
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || vars.R2_BUCKET_NAME }}
@@ -203,14 +303,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName,name,body,publishedAt,assets,isDraft \
+            --jq ". + {url: \"https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG\"}" > release-published/release.json
           if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_BUCKET_NAME" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_PUBLIC_BASE_URL" ]; then
-            gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName,name,url,body,publishedAt,assets > release-published/release.json
             node scripts/sync-release-to-r2.mjs release-published "$RELEASE_TAG" release-published/release.json
           elif [ -n "$BLOB_READ_WRITE_TOKEN" ]; then
             echo '::notice::R2 synchronization is not configured; using Blob fallback.'
-            gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName,name,url,body,publishedAt,assets > release-published/release.json
             node scripts/sync-release-to-blob.mjs release-published "$RELEASE_TAG" release-published/release.json
           else
-            echo '::notice::R2 and Blob synchronization are not configured; skipping object storage synchronization. GitHub assets are published.'
-            exit 0
+            echo '::error::Configure R2 or Blob to publish the verified ZIPs.'
+            exit 1
+          fi
+      - name: Publish release after object storage verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          if jq -e '.isDraft == true' release-published/release.json >/dev/null; then
+            gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --draft=false
           fi

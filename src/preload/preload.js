@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('launcherEnvironment', {
       return () => ipcRenderer.removeListener('minecraft:java-download-progress', listener);
     },
     inspectModpack: (filePath, options = {}) => invokeTask('minecraft:inspect-modpack', filePath, options),
+    chooseModpack: (options = {}) => invokeTask('minecraft:choose-modpack', options),
     getModpackRecovery: () => invokeTask('minecraft:get-modpack-recovery'),
     installModpack: (filePath, options = {}) => invokeTask('minecraft:install-modpack', filePath, options),
     resumeModpack: (sessionId, options = {}) => invokeTask('minecraft:resume-modpack', sessionId, options),
@@ -99,8 +100,6 @@ contextBridge.exposeInMainWorld('launcherEnvironment', {
     cancel: () => invokeTask('updater:cancel'),
     install: () => invokeTask('updater:install'),
     recover: (action) => invokeTask('updater:recover', action),
-    listHistory: () => invokeTask('updater:list-history'),
-    cleanupHistory: (ids) => invokeTask('updater:cleanup-history', ids),
     onState: (callback) => {
       const listener = (_event, state) => callback(state);
       ipcRenderer.on('updater:state', listener);
@@ -136,6 +135,7 @@ contextBridge.exposeInMainWorld('launcherEnvironment', {
     ),
     rename: (accountId, newName) => ipcRenderer.invoke('accounts:rename', accountId, newName),
     refreshSkin: (accountId) => ipcRenderer.invoke('accounts:refresh-skin', accountId),
+    signOut: (accountId) => ipcRenderer.invoke('accounts:sign-out', accountId),
     remove: (accountId) => ipcRenderer.invoke('accounts:remove', accountId)
   })
 });

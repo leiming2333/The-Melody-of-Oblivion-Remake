@@ -9,6 +9,8 @@ class BackgroundUpdater {
       currentVersion: app.getVersion?.() ?? '0.0.0', progress: 0, recovery: null,
       message: app.isPackaged ? '尚未检查更新' : '开发模式不检查更新' };
     const helpers = new Map();
+    this.helpers = helpers;
+    this.disposing = false;
     this.process = new ModuleProcess({ moduleName: 'updater', modulePath: path.join(__dirname, '../worker-modules/updater.js'),
       options: { isPackaged: app.isPackaged, version: app.getVersion?.() ?? '0.0.0', parentPid: process.pid,
         platform: process.platform, arch: process.arch,
@@ -52,6 +54,18 @@ class BackgroundUpdater {
       else if (name === 'ready') onUpdateReady?.(...value);
     });
     this.process.on('stopped', (error) => {
+      // ModuleProcess.dispose() marks the transport disposed before stopping
+      // the worker. Normal app shutdown/install handoff must let the detached
+      // helper continue; only an unexpected worker failure cancels helpers.
+      if (this.disposing || this.process.disposed) { helpers.clear(); return; }
+      // An unexpected worker exit must not leave an already-ready detached
+      // installer waiting for this Electron PID. Cancel it before offering a
+      // retry so two helpers can never race on the same backup/journal.
+      for (const entry of helpers.values()) {
+        try { entry.controller.abort(); } catch {}
+        try { entry.child?.kill?.(); } catch {}
+      }
+      helpers.clear();
       this.state = { ...this.state, status: 'error', canCancel: false, message: error.message };
       for (const window of BrowserWindow?.getAllWindows?.() ?? []) {
         if (!window.isDestroyed?.() && !window.webContents.isDestroyed?.()) window.webContents.send('updater:state', this.publicState());
@@ -66,9 +80,11 @@ class BackgroundUpdater {
   cancel() { return this.process.invoke('cancel'); }
   confirmHealthy() { return this.process.invoke('confirmHealthy'); }
   recover(action) { return this.process.invoke('recover', [action]); }
-  listHistory() { return this.process.invoke('listHistory'); }
-  cleanupHistory(ids) { return this.process.invoke('cleanupHistory', [ids]); }
-  dispose() { return this.process.dispose(); }
+  async dispose() {
+    this.disposing = true;
+    try { return await this.process.dispose(); }
+    finally { this.helpers.clear(); }
+  }
 }
 
 module.exports = { BackgroundUpdater };

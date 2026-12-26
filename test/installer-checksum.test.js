@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fetchTrustedInstallerChecksum } = require('../src/main/minecraft/installer-support');
 const { fetchWithTimeout } = require('../src/main/minecraft/source-manager');
-const { MinecraftLoaderManager } = require('../src/main/minecraft/loader-manager');
+const { MinecraftLoaderManager, LOADER_METADATA_TIMEOUT_MS } = require('../src/main/minecraft/loader-manager');
 
 const officialUrl = 'https://maven.minecraftforge.net/net/minecraftforge/forge/1.21.1-52.1.16/forge-1.21.1-52.1.16-installer.jar';
 const digest = 'a'.repeat(64);
@@ -120,7 +120,7 @@ test('sequential loader metadata proceeds to its next official candidate after a
     url: `https://example.test/${id}`, source: { id: 'official' }
   })), (response) => response.json());
   await reading;
-  t.mock.timers.tick(10001);
+  t.mock.timers.tick(LOADER_METADATA_TIMEOUT_MS + 1);
   assert.deepEqual((await pending).data, { version: 'ok' });
   assert.deepEqual(requested, ['https://example.test/first', 'https://example.test/second']);
 });
@@ -148,6 +148,6 @@ test('parallel loader metadata timeout failure is a network failure rather than 
     return true;
   });
   await reading;
-  t.mock.timers.tick(10001);
+  t.mock.timers.tick(LOADER_METADATA_TIMEOUT_MS + 1);
   await rejected;
 });

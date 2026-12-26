@@ -4,7 +4,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { assertTag } = require('./release-assets.cjs');
+const { assertTag, verifyPatchManifest } = require('./release-assets.cjs');
+const { PATCH_MANIFEST_NAME } = require('../src/main/updater/update-patch');
 
 const exec = promisify(execFile);
 const bundleName = 'verified-release-bundle';
@@ -28,15 +29,24 @@ async function matchingRuns(repository, tag, commit, run) {
   ));
 }
 
-async function completeBundle(directory, publishedManifest, expectedFiles) {
-  const candidate = await fs.readFile(path.join(directory, manifestName)).catch(() => null);
-  if (!candidate?.equals(publishedManifest)) return false;
+async function hasReleaseFiles(directory, expectedFiles) {
   for (const [name, size] of expectedFiles) {
     if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') return false;
     const info = await fs.lstat(path.join(directory, name)).catch(() => null);
     if (!info?.isFile() || !info.size || (size != null && size !== info.size)) return false;
   }
   return true;
+}
+
+async function completeBundle(directory, publishedManifest, expectedFiles, manifest) {
+  const candidate = await fs.readFile(path.join(directory, manifestName)).catch(() => null);
+  if (!candidate?.equals(publishedManifest) || !await hasReleaseFiles(directory, expectedFiles)) return false;
+  if (!manifest.patchManifest) return true;
+  const patchManifest = await verifyPatchManifest(directory, manifest).catch(() => null);
+  if (!patchManifest) return false;
+  const patchNames = [PATCH_MANIFEST_NAME, `${PATCH_MANIFEST_NAME}.sha256`,
+    ...patchManifest.patches.map(patch => patch.name)];
+  return hasReleaseFiles(directory, patchNames.map(name => [`${name}.sig`, null]));
 }
 
 async function downloadReleaseForSync(output, tag, repository, run = gh) {
@@ -61,10 +71,13 @@ async function downloadReleaseForSync(output, tag, repository, run = gh) {
     if (manifest.tag !== tag || !/^[\da-f]{40}$/.test(manifest.commit)) throw new Error('Invalid published release identity');
 
     const expectedFiles = new Map(githubAssets);
-    for (const { name, size, archiveOf } of manifest.assets) {
+    for (const { name, size } of manifest.assets) {
       expectedFiles.set(name, size);
-      if (archiveOf && !githubAssets.has(name)) {
-        for (const suffix of ['.sha256', '.sig', '.sha256.sig']) expectedFiles.set(name + suffix, null);
+      if (name.endsWith('.zip') && !githubAssets.has(name)) {
+        for (const suffix of ['.sha256', '.sig', '.sha256.sig']) {
+          const sidecar = name + suffix;
+          if (!expectedFiles.has(sidecar)) expectedFiles.set(sidecar, null);
+        }
       }
     }
     const runs = await matchingRuns(repository, tag, manifest.commit, run).catch(() => {
@@ -75,7 +88,7 @@ async function downloadReleaseForSync(output, tag, repository, run = gh) {
       const bundle = path.join(scratch, String(build.id));
       const downloaded = await run(['run', 'download', String(build.id), '--repo', repository,
         '--name', bundleName, '--dir', bundle]).then(() => true, () => false);
-      if (downloaded && await completeBundle(bundle, publishedManifest, expectedFiles)) {
+      if (downloaded && await completeBundle(bundle, publishedManifest, expectedFiles, manifest)) {
         await fs.writeFile(path.join(bundle, 'release.json'), JSON.stringify(release));
         await fs.rename(bundle, destination);
         console.log(`Using ${bundleName} from Build & Release run ${build.id}.`);
@@ -84,12 +97,17 @@ async function downloadReleaseForSync(output, tag, repository, run = gh) {
       console.warn(`Actions run ${build.id} has no downloadable complete bundle matching GitHub release ${tag}.`);
     }
 
-    const missing = manifest.assets.filter(asset => !githubAssets.has(asset.name));
+    const mirrorFiles = manifest.assets.map(asset => asset.name);
+    if (manifest.patchManifest) mirrorFiles.push(PATCH_MANIFEST_NAME);
+    const missing = mirrorFiles.filter(name => !githubAssets.has(name));
     if (missing.length) {
-      throw new Error(`No matching ${bundleName} was available for ${tag}. GitHub Release lacks ${missing.map(asset => asset.name).join(', ')}. Recover the original full bundle from Actions or a retained copy.`);
+      throw new Error(`No matching ${bundleName} was available for ${tag}. GitHub Release lacks ${missing.join(', ')}. Recover the original full bundle from Actions or a retained copy.`);
     }
     await run(['release', 'download', ...releaseArgs, '--dir', published, '--skip-existing',
       ...releasePatterns.flatMap(pattern => ['--pattern', pattern])]);
+    if (manifest.patchManifest && !await completeBundle(published, publishedManifest, expectedFiles, manifest)) {
+      throw new Error(`GitHub Release lacks files required by the published manifest for ${tag}. Recover the original full bundle from Actions or a retained copy.`);
+    }
     await fs.writeFile(path.join(published, 'release.json'), JSON.stringify(release));
     await fs.rename(published, destination);
     console.log(`Using published GitHub release assets for ${tag}.`);

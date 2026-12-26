@@ -58,8 +58,8 @@ function safeRelativePath(value) {
   if (
     !normalized || segments.length === 0
     || /^[A-Za-z]:/.test(normalized)
-    || segments.some((segment) => segment === '..' || segment.includes('\0') || /[<>:"|?*]/.test(segment)
-      || /[. ]$/.test(segment) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment))
+    || segments.some((segment) => segment === '..' || /[\u0000-\u001f\u007f]/.test(segment) || /[<>:"|?*]/.test(segment)
+      || /[. ]$/.test(segment) || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(segment))
   ) {
     throw new Error(`整合包包含不安全的文件路径：${value}`);
   }
@@ -420,31 +420,45 @@ async function queryCurseForgeMetadata(url, options, signal) {
 
 async function resolveCurseForgeMetadata(entry, signal) {
   const communityUrl = `https://api.curse.tools/v1/cf/mods/${entry.projectId}/files/${entry.fileId}`;
-  let metadata = await queryCurseForgeMetadata(communityUrl, { signal }, signal);
-
-  if (!metadata && process.env.CURSEFORGE_API_KEY) {
+  const apiKey = process.env.CURSEFORGE_API_KEY;
+  let metadata;
+  // When the operator configured an official CurseForge API key, prefer that
+  // authoritative response and keep the community proxy only as a discovery
+  // fallback for availability. Without a key, the existing community behavior
+  // remains for compatibility but is clearly not an official trust root.
+  if (apiKey) {
     metadata = await queryCurseForgeMetadata(
       `https://api.curseforge.com/v1/mods/${entry.projectId}/files/${entry.fileId}`,
-      { headers: { 'x-api-key': process.env.CURSEFORGE_API_KEY }, signal },
+      { headers: { 'x-api-key': apiKey }, signal },
       signal
     );
   }
+  if (!metadata) metadata = await queryCurseForgeMetadata(communityUrl, { signal }, signal);
   if (!metadata?.fileName) {
     throw modpackError(`无法获取 CurseForge 文件信息（项目 ${entry.projectId}，文件 ${entry.fileId}），请重试查询`,
       'MODPACK_METADATA_UNAVAILABLE', 'resolving-files');
   }
   if ((metadata.id !== undefined && Number(metadata.id) !== entry.fileId)
     || (metadata.modId !== undefined && Number(metadata.modId) !== entry.projectId)
+    || (apiKey && metadata.id === undefined && metadata.modId === undefined)
     || typeof metadata.fileName !== 'string' || safeRelativePath(metadata.fileName) !== metadata.fileName
     || metadata.fileName.includes('/')) {
     throw modpackError('CurseForge 返回了不匹配或不安全的文件信息', 'MODPACK_INVALID_METADATA', 'resolving-files', false);
   }
-  const sha1 = metadata.hashes?.find((hash) => Number(hash.algo) === 1)?.value;
+  let urls = [];
+  try {
+    urls = metadata.downloadUrl ? withMcimMirrorFirst([metadata.downloadUrl]).map(safeDownloadUrl) : [];
+  } catch (error) {
+    throw modpackError('CurseForge 返回了无效或不安全的文件下载地址', 'MODPACK_INVALID_METADATA',
+      'resolving-files', false, error);
+  }
+  const hashes = Array.isArray(metadata.hashes) ? metadata.hashes : [];
+  const sha1 = hashes.find((hash) => Number(hash?.algo) === 1)?.value;
   return {
     ...entry,
     fileName: metadata.fileName,
     path: `mods/${metadata.fileName}`,
-    urls: metadata.downloadUrl ? withMcimMirrorFirst([metadata.downloadUrl]).map(safeDownloadUrl) : [],
+    urls,
     sha1: /^[0-9a-f]{40}$/i.test(sha1 ?? '') ? sha1.toLowerCase() : undefined,
     size: Number.isSafeInteger(metadata.fileLength) && metadata.fileLength >= 0 ? metadata.fileLength : undefined,
     officialUrl: `https://www.curseforge.com/projects/${entry.projectId}/files/${entry.fileId}`
@@ -841,9 +855,14 @@ class ModpackManager {
               resolved[index] = metadata;
             } catch (error) {
               throwIfAborted(poolSignal);
-              if (error.code !== 'MODPACK_METADATA_UNAVAILABLE' && !isRemoteFailure(error)) throw error;
-              if (entry.required !== false) session.missing.set(key, { ...entry, reason: 'metadata-unavailable' });
-              else warnings.push(error.message);
+              if (error.code !== 'MODPACK_METADATA_UNAVAILABLE' && !isRemoteFailure(error)
+                  && !(entry.required === false && error.code === 'MODPACK_INVALID_METADATA')) throw error;
+              const cached = session.metadata.get(key);
+              if (entry.required !== false) {
+                session.missing.set(key, { ...entry, ...(cached?.sha1 ? cached : {}), reason: 'metadata-unavailable' });
+              } else {
+                warnings.push(error.message);
+              }
             }
             completed += 1;
             onProgress({

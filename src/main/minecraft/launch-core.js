@@ -441,7 +441,8 @@ class MinecraftLauncher {
       const commandArguments = await prepareJavaArguments({
         javaExecutable: prepared.javaExecutable, argumentsList: prepared.argumentsList,
         requiredJavaVersion: prepared.requiredJavaVersion, directory: prepared.nativesDirectory,
-        javaDetails: prepared.javaDetails, jvmArgumentCount: prepared.jvmArgumentCount
+        javaDetails: prepared.javaDetails, jvmArgumentCount: prepared.jvmArgumentCount,
+        sensitiveValues: gameLogSecrets(account)
       });
       child = this.spawnProcess(prepared.javaExecutable, commandArguments, {
         cwd: prepared.gameDirectory,
@@ -474,7 +475,9 @@ class MinecraftLauncher {
     } catch (error) {
       await gameLog?.close(`Unable to start Java: ${error.message}`);
       await fs.rm(prepared.nativesDirectory, { recursive: true, force: true }).catch(() => {});
-      const message = redactGameOutput(error.message, gameLogSecrets(account));
+      const message = redactGameOutput(error.message, gameLogSecrets(account), {
+        playerNames: account?.name ? [account.name] : []
+      });
       throw Object.assign(new Error(`无法启动 Java：${message}${gameLog ? `\n游戏日志：${gameLog.filePath}` : ''}`, { cause: error }), {
         code: error.code, phase: error.phase ?? 'launching', retryable: error.retryable,
         details: { ...error.details, logPath: gameLog?.filePath }

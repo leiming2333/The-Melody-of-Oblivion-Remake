@@ -1,7 +1,7 @@
 const path = require('node:path');
 const { BMCLAPI_BASE } = require('./source-manager');
 const { createDownloadProgressTracker, downloadFile, safePath, throwIfAborted } = require('./downloader');
-const { readLocalInstallerChecksum, verifyInstallerChecksum } = require('./installer-support');
+const { verifyInstallerChecksum } = require('./installer-support');
 const { readInstallerChecksumCache, writeInstallerChecksumCache } = require('./installer-checksum-cache');
 
 async function downloadInstaller({
@@ -17,34 +17,24 @@ async function downloadInstaller({
 
   async function transfer(urls, checksum) {
     const task = { label: `${loaderType} ${loaderVersion} 安装器`, destination: installerPath,
-      urls, force: !checksum, probeSize: !checksum, ...(checksum ? { [checksum.algorithm]: checksum.digest } : {}) };
+      urls, force: !checksum, probeSize: useMirror || !checksum,
+      ...(checksum ? { [checksum.algorithm]: checksum.digest } : {}) };
     const progress = createDownloadProgressTracker({ tasks: [task], onProgress,
       phase: 'downloading-loader', baseProgress: { loaderType, logPath: log.filePath },
       initialSourceId: checksum ? preferredSourceId : 'bmclapi' });
     progress.start(`正在下载 ${loaderType === 'forge' ? 'Forge' : 'NeoForge'} 安装器…`);
     const startedAt = Date.now();
-    const result = await downloadFile({ ...task, signal, segmentConcurrency, ...progress.hooks(task) });
+    // 安装器是单文件下载，没有并发分摊带宽，因此按 1 路判定慢速。
+    const result = await downloadFile({ ...task, signal, segmentConcurrency, concurrency: 1,
+      ...progress.hooks(task) });
     log.append(`[launcher] Installer download finished: source=${result.skipped ? 'cache' : result.sourceId}; url: ${result.url ?? installerPath}; segmented=${result.segmented === true}; segments=${result.segments ?? 0}; elapsedMs=${Date.now() - startedAt}`);
     progress.complete(task, result);
     return result;
   }
 
-  // Mirrors are an explicitly supported installation source. A fresh mirror
-  // download must not depend on reaching the official Maven for a sidecar.
-  // The local digest below detects changes before execution; it is not an
-  // independently authenticated official checksum.
-  if (useMirror) {
-    try {
-      const result = await transfer(mirrorUrls);
-      const checksum = await readLocalInstallerChecksum(installerPath, signal);
-      log.append(`[launcher] Mirror installer downloaded: ${result.url}; official checksum skipped; local ${checksum.algorithm}: ${checksum.digest}`);
-      return { installerPath, checksum, source: result.sourceId, verification: 'mirror-local-integrity' };
-    } catch (error) {
-      throwIfAborted(signal);
-      log.append(`[launcher] Mirror installer download failed: ${error.message}; trying official checksum and download`);
-    }
-  }
-
+  // Installer bytes are executable input, so every source (including mirrors)
+  // must match a digest obtained independently from the official Maven host.
+  // A self-computed local digest only detects later changes and is not trust.
   onProgress({ phase: 'verifying-installer', loaderType,
     message: '正在获取安装器官方校验信息…', logPath: log.filePath });
   let checksum = await readInstallerChecksumCache(gameDirectory, artifact.officialUrl, signal);
@@ -64,11 +54,14 @@ async function downloadInstaller({
     if (!['ENOENT', 'CHECKSUM_MISMATCH'].includes(error.code)) throw error;
     if (error.code === 'CHECKSUM_MISMATCH') log.append('[launcher] Removed corrupt installer cache before download');
   }
-  const urls = sourceManager.getCandidateUrls('library',
-    { originalUrl: artifact.officialUrl, path: artifact.path }, preferredSourceId)
-    .filter(url => !useMirror || !mirrorUrls.includes(url));
+  const candidates = sourceManager.getCandidateUrls('library',
+    { originalUrl: artifact.officialUrl, path: artifact.path }, preferredSourceId);
+  const urls = useMirror
+    ? [...new Set([...mirrorUrls, ...candidates.filter(url => !mirrorUrls.includes(url))])]
+    : candidates.filter(url => !mirrorUrls.includes(url) || sourceManager.downloadPreference === 'official');
   const result = await transfer(urls, checksum);
   await verifyInstallerChecksum(installerPath, checksum, signal);
+  log.append(`[launcher] Installer verified with official ${checksum.algorithm}: ${checksum.digest}; source=${result.skipped ? 'cache' : result.sourceId}`);
   return { installerPath, checksum, source: result.sourceId ?? preferredSourceId, verification: 'official-checksum' };
 }
 

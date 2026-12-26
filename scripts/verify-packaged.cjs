@@ -8,10 +8,18 @@ const { spawn } = require('node:child_process');
 const runtimeArch = (arch) => arch === 'armv7l' ? 'arm' : arch;
 const manifestArch = (arch) => arch === 'arm' ? 'armv7l' : arch;
 const ARCHITECTURES = ['x64', 'ia32', 'arm64', 'arm', 'armv7l'];
+const PROTECTED_LINUX_BACKENDS = new Set(['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']);
+
+function hasAcceptedSafeStorage(result) {
+  const report = result?.safeStorage;
+  if (!report || typeof report !== 'object' || report.available !== true || report.roundTrip !== true) return false;
+  if (result.platform === 'linux') return PROTECTED_LINUX_BACKENDS.has(report.backend);
+  return result.platform === 'win32' || result.platform === 'darwin';
+}
 
 async function verify(binary, args = [], {
   timeoutMs = 120000, requirePackaged = true, expectedArch = process.arch, expectedVersion,
-  reportPath, artifactPath, emulatedBy = null
+  reportPath, artifactPath, emulatedBy = null, requireSafeStorage = requirePackaged
 } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-package-smoke-'));
   const resultFile = path.join(directory, 'result.json');
@@ -33,6 +41,9 @@ async function verify(binary, args = [], {
       || result.arch !== runtimeArch(expectedArch)
       || (expectedVersion && result.version !== expectedVersion)) {
       throw new Error('Smoke report does not match the expected packaged application');
+    }
+    if (requireSafeStorage && !hasAcceptedSafeStorage(result)) {
+      throw new Error('Smoke report does not prove a protected OS safeStorage backend round-trip');
     }
     result.reportedArch = result.arch;
     result.arch = manifestArch(result.arch);
@@ -73,4 +84,4 @@ if (require.main === module) {
     process.exitCode = 1;
   } else verify(binary, args, options).catch(error => { console.error(error.message); process.exitCode = 1; });
 }
-module.exports = { verify, runtimeArch, manifestArch };
+module.exports = { verify, runtimeArch, manifestArch, hasAcceptedSafeStorage };

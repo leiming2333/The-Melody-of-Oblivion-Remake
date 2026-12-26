@@ -8,6 +8,7 @@ const REPOSITORY = 'leiming2333/The-Melody-of-Oblivion-Remake';
 const RELEASE_API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 const RELEASE_MANIFEST = 'release-manifest.json';
 const NATIVE_WITH_ARCHIVE = /^The-Melody-of-Oblivion-Remake-(?:Windows-(?:x64|ia32|arm64)\.exe|Linux-(?:x64|arm64|armv7l)\.AppImage)$/;
+const MACOS_INSTALLERS = ['The-Melody-of-Oblivion-Remake-macOS-x64.zip', 'The-Melody-of-Oblivion-Remake-macOS-arm64.zip'];
 const SHA256 = /^sha256:[a-f\d]{64}$/i;
 
 function uniqueAsset(assets, name) {
@@ -68,7 +69,7 @@ async function mirrorArchives(release, blob, objectStorage, baseUrl, fetchImpl, 
   const existingNames = new Set(release.assets.map(asset => asset.name));
   const archiveSources = new Map(release.assets.filter(asset => NATIVE_WITH_ARCHIVE.test(asset.name))
     .map(asset => [asset.name.replace(/\.(?:exe|AppImage)$/, '.zip'), asset]));
-  const missingArchives = [...archiveSources.keys()].filter(name => !existingNames.has(name)
+  const missingArchives = [...archiveSources.keys(), ...MACOS_INSTALLERS].filter(name => !existingNames.has(name)
     && (uniqueAsset(currentBlob?.assets ?? [], name) || uniqueAsset(currentStorage?.assets ?? [], name)));
   if (missingArchives.length === 0) return [];
   const manifest = await readReleaseManifest(release, fetchImpl, trustedKeys);
@@ -77,10 +78,12 @@ async function mirrorArchives(release, blob, objectStorage, baseUrl, fetchImpl, 
   for (const name of missingArchives) {
     const source = archiveSources.get(name);
     const archive = uniqueAsset(manifest.assets, name);
-    const manifestSource = uniqueAsset(manifest.assets, source.name);
-    if (archive?.archiveOf !== source.name || !Number.isSafeInteger(archive.size) || archive.size <= 0
-      || !/^[a-f\d]{64}$/.test(archive.sha256 ?? '') || manifestSource?.size !== source.size
-      || `sha256:${manifestSource?.sha256}` !== String(source.digest).toLowerCase()) continue;
+    if (!archive || archive.archiveOf !== source?.name || !Number.isSafeInteger(archive.size) || archive.size <= 0
+      || !/^[a-f\d]{64}$/.test(archive.sha256 ?? '')) continue;
+    if (source) {
+      const manifestSource = uniqueAsset(manifest.assets, source.name);
+      if (manifestSource?.size !== source.size || `sha256:${manifestSource?.sha256}` !== String(source.digest).toLowerCase()) continue;
+    }
     const digest = `sha256:${archive.sha256}`;
     const blobUrl = archiveBlobUrl(matchingMirrorAsset(currentBlob, archive, digest), tag, name);
     const storage = matchingMirrorAsset(currentStorage, archive, digest);
@@ -88,7 +91,8 @@ async function mirrorArchives(release, blob, objectStorage, baseUrl, fetchImpl, 
       && isTrustedObjectStorageUrl(storage.object_storage_download_url, baseUrl, tag, name)
       ? storage.object_storage_download_url : undefined;
     if (!blobUrl && !storageUrl) continue;
-    archives.push({ name, size: archive.size, digest, archive_of: source.name,
+    archives.push({ name, size: archive.size, digest,
+      ...(source ? { archive_of: source.name } : { storage_only: true }),
       browser_download_url: blobUrl ?? storageUrl,
       ...(storageUrl ? { object_storage_download_url: storageUrl, object_storage_verified: true } : {}) });
   }

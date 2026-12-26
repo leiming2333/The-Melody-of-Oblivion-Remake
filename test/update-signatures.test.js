@@ -184,3 +184,73 @@ test('verified R2 signature sidecars keep signed updates available when GitHub s
   assert.equal((await f.manager.check()).status, 'downloaded');
   assert.ok(f.calls.fetches.includes(signature.object_storage_download_url));
 });
+
+async function mirroredMacFixture(t, { blob = false, r2Signature = true, r2Package = true, artifactTag = tag } = {}) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-mac-mirror-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const contents = Buffer.from('official macOS release zip');
+  const name = 'The-Melody-of-Oblivion-Remake-macOS-arm64.zip';
+  const pathname = `/releases/${tag}/${name}`;
+  const r2Url = `https://downloads.melodyoblivion.xyz${pathname}`;
+  const blobUrl = `https://mirror.public.blob.vercel-storage.com${pathname}`;
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', {
+    publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+  const signature = JSON.stringify(signAsset({
+    tag: artifactTag, name, size: contents.length, sha256: digest(contents)
+  }, privateKey));
+  const release = { tag_name: tag, assets: [] };
+  const websiteRelease = { ...release, assets: blob ? [{
+    name, size: contents.length, digest: `sha256:${digest(contents)}`, storage_only: true,
+    browser_download_url: blobUrl
+  }] : [] };
+  const downloaded = [];
+  const manager = new UpdateManager({
+    app: { isPackaged: true, getVersion: () => '1.0.0', getPath: name => path.join(directory, name) },
+    platform: 'darwin', arch: 'arm64', env: {}, rankCandidates: null,
+    trustedKeys: [{ keyId: keyFingerprint(publicKey), publicKey }],
+    fetchImpl: async url => {
+      if (url.includes('/api/latest-release')) return Response.json(websiteRelease);
+      if (url.includes('/releases/latest')) return Response.json(release);
+      if ((r2Signature && url === `${r2Url}.sig`) || (blob && url === `${blobUrl}.sig`)) return new Response(signature);
+      return new Response('missing', { status: 404 });
+    },
+    downloadFile: async (url, destination) => {
+      downloaded.push(url);
+      if (!r2Package && url === r2Url) throw new Error('R2 unavailable');
+      await fs.writeFile(destination, contents);
+    }
+  });
+  return { manager, downloaded, contents, r2Url, blobUrl };
+}
+
+test('macOS discovers and downloads a signed canonical ZIP from its known R2 path', async t => {
+  const f = await mirroredMacFixture(t);
+  assert.equal((await f.manager.check()).status, 'downloaded');
+  assert.deepEqual(f.downloaded, [f.r2Url]);
+  assert.deepEqual(await fs.readFile(f.manager.updateFilePath), f.contents);
+});
+
+test('macOS can use Blob for a mirror-only canonical ZIP when R2 is unavailable', async t => {
+  for (const r2Signature of [true, false]) {
+    const f = await mirroredMacFixture(t, { blob: true, r2Package: false, r2Signature });
+    assert.equal((await f.manager.check()).status, 'downloaded');
+    assert.deepEqual(f.downloaded, r2Signature ? [f.r2Url, f.blobUrl] : [f.blobUrl]);
+    assert.deepEqual(await fs.readFile(f.manager.updateFilePath), f.contents);
+  }
+});
+
+test('a mirror-only macOS ZIP with a valid signature for a different tag is never downloaded', async t => {
+  const f = await mirroredMacFixture(t, { blob: true, artifactTag: 'v3.0.0' });
+  assert.equal((await f.manager.check()).status, 'error');
+  assert.deepEqual(f.downloaded, []);
+});
+
+test('notify-only macOS checks report an error instead of offering an update whose only asset failed signature discovery', async t => {
+  const f = await mirroredMacFixture(t, { blob: true, artifactTag: 'v3.0.0' });
+  const state = await f.manager.check({ autoDownload: false });
+  assert.equal(state.status, 'error');
+  assert.equal(state.availableVersion, null);
+  assert.match(state.message, /未找到适用于当前系统且签名有效的更新文件/);
+  assert.deepEqual(f.downloaded, []);
+});

@@ -2460,40 +2460,17 @@ progress:indeterminate::-moz-progress-bar {
 }
 
 .launcher-update-setting > button[hidden], .task-actions button[hidden],
-.modpack-recovery[hidden], .history-files[hidden], .setting-group[hidden] { display: none; }
+.modpack-recovery[hidden], .setting-group[hidden] { display: none; }
 .launcher-update-setting { flex-wrap: wrap; }
 .task-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .modpack-recovery { margin: 12px 0; padding: 12px; border: 1px solid var(--panel-border); border-radius: 3px; background: var(--panel-card-highlight), var(--panel-card); }
 .modpack-recovery > strong { font-size: 12px; color: #efaa83; }
 .modpack-recovery p { font-size: 11px; line-height: 1.7; color: rgba(255,255,255,.7); }
-.modpack-recovery ul, .history-files { list-style: none; margin: 10px 0; padding: 0; max-height: 150px; overflow-y: auto; }
+.modpack-recovery ul { list-style: none; margin: 10px 0; padding: 0; max-height: 150px; overflow-y: auto; }
 .modpack-recovery li { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); }
 .modpack-recovery li > span { min-width: 0; flex: 1; font-size: 11px; overflow-wrap: anywhere; }
 .modpack-recovery li button { flex-shrink: 0; font-size: 10px; padding: 6px; }
 .modpack-recovery button:disabled { opacity: .5; cursor: wait; }
-.history-files li { padding: 7px 0; font-size: 11px; overflow-wrap: anywhere; }
-.history-files label { display: flex; align-items: flex-start; gap: 8px; }
-.history-files small { display: block; margin-top: 4px; color: rgba(255,255,255,.55); }
-
-.launcher-update-notes-setting {
-  margin-top: 10px;
-}
-
-.launcher-update-notes {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  overflow: visible;
-  border: 1px solid var(--panel-border);
-  border-radius: 3px;
-  color: var(--panel-muted);
-  background: var(--panel-card-highlight), var(--panel-card);
-  font-size: 11px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: "Microsoft YaHei UI", sans-serif;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
 
 .dialog-actions {
   justify-content: flex-end;
@@ -2524,8 +2501,6 @@ progress:indeterminate::-moz-progress-bar {
 .dialog-actions button,
 .startup-actions button,
 .task-actions button,
-#launcherHistoryButton,
-#launcherHistoryCleanupButton,
 #fabricApiRetryButton {
   min-width: 68px;
   height: 32px;
@@ -2535,7 +2510,7 @@ progress:indeterminate::-moz-progress-bar {
   padding: 0 10px;
 }
 
-.task-actions button, #launcherHistoryButton { padding: 0 12px; }
+.task-actions button { padding: 0 12px; }
 
 .dialog-actions button:disabled,
 .startup-actions button:disabled,

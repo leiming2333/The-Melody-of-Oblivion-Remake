@@ -19,6 +19,7 @@
     "build:targets": "node scripts/release-targets.cjs",
     "verify:toolchain": "node scripts/toolchain.cjs",
     "verify:dev-toolchain": "node scripts/toolchain.cjs --development",
+    "verify:version": "node scripts/verify-release-consistency.cjs",
     "smoke": "node scripts/smoke.cjs",
     "check": "node scripts/check.js",
     "lint": "eslint site.js website-download-auth.mjs website-downloader.mjs cloudflare src api scripts test eslint.config.js",

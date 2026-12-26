@@ -93,8 +93,22 @@ function commandTooLong() {
     { code: 'COMMAND_LINE_TOO_LONG', phase: 'arguments', retryable: false });
 }
 
+function assertNoPersistedSecrets(argumentsList, count, sensitiveValues) {
+  const secrets = (Array.isArray(sensitiveValues) ? sensitiveValues : [])
+    .filter((value) => typeof value === 'string' && value.length > 0);
+  if (secrets.length === 0) return;
+  const persisted = argumentsList.slice(0, count);
+  if (persisted.some((argument) => {
+    const text = String(argument);
+    return secrets.some((secret) => text.includes(secret));
+  })) {
+    throw Object.assign(new Error('加载器把账户凭据写入了 JVM 参数；为避免令牌落盘到参数文件，已拒绝启动'),
+      { code: 'ARGUMENT_FILE_CONTAINS_SECRET', phase: 'arguments', retryable: false });
+  }
+}
+
 async function prepareJavaArguments({ javaExecutable, argumentsList, requiredJavaVersion,
-  directory, javaDetails, jvmArgumentCount, platform = process.platform }) {
+  directory, javaDetails, jvmArgumentCount, sensitiveValues = [], platform = process.platform }) {
   if (platform !== 'win32' || commandLength(javaExecutable, argumentsList) < WINDOWS_COMMAND_LIMIT) {
     return argumentsList;
   }
@@ -104,6 +118,10 @@ async function prepareJavaArguments({ javaExecutable, argumentsList, requiredJav
       ? Math.min(argumentsList.length, jvmArgumentCount) : argumentsList.length;
     const nativeArguments = [`@${file}`, ...argumentsList.slice(count)];
     if (commandLength(javaExecutable, nativeArguments) >= WINDOWS_COMMAND_LIMIT) throw commandTooLong();
+    // Game arguments stay on the native command line. Only JVM arguments and
+    // the main class are persisted, and none of them may contain account secrets
+    // substituted by a version or loader metadata file.
+    assertNoPersistedSecrets(argumentsList, count, sensitiveValues);
     const content = `${argumentsList.slice(0, count).map(quoteArgument).join('\n')}\n`;
     // The Windows Java launcher reads @files using the native code page, even
     // when a newer VM defaults file.encoding to UTF-8. Preserve the original

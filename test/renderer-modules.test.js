@@ -93,6 +93,32 @@ test('unknown saved account types cannot be selected while deletion remains avai
   assert.deepEqual(removed, ['unknown:legacy']);
 });
 
+test('online accounts expose explicit logout, while signed-out accounts cannot be selected and are not offered a second logout', async (t) => {
+  const { renderAccountList } = await import('../src/renderer/modules/account-ui.mjs');
+  const fixture = await accountUiFixture(t);
+  const signedOutCalls = [];
+  fixture.signOutAccount = (id) => signedOutCalls.push(id);
+  const online = {
+    id: 'microsoft:player', type: 'microsoft', name: 'Player_01',
+    uuid: '01234567-89ab-cdef-0123-456789abcdef', skinModel: 'steve'
+  };
+  fixture.state.accountState = { accounts: [online], currentId: null, current: null };
+  renderAccountList(fixture);
+  let actions = fixture.accountList.children[0].children[2].children;
+  assert.deepEqual(actions.map((button) => button.textContent), ['使用', '退出登录', '删除']);
+  await actions[1].dispatch('click');
+  assert.deepEqual(signedOutCalls, [online.id]);
+
+  const revoked = { ...online, loginRequired: true, loginError: '已退出登录，登录凭据与缓存已清除，请重新登录' };
+  fixture.state.accountState = { accounts: [revoked], currentId: null, current: null };
+  renderAccountList(fixture);
+  const row = fixture.accountList.children[0];
+  assert.match(row.children[1].children[1].textContent, /已退出登录.*已清除/);
+  actions = row.children[2].children;
+  assert.deepEqual(actions.map((button) => button.textContent), ['需重新登录', '删除']);
+  assert.equal(actions[0].disabled, true);
+});
+
 test('successive pending offline renames save in order without replacing later text or account selection', async (t) => {
   let entered, release;
   const requested = new Promise((resolve) => { entered = resolve; });
@@ -236,8 +262,7 @@ async function updateUiFixture() {
   });
   const elements = Object.fromEntries(['launcherUpdateStatus', 'launcherVersionMeta', 'updateStatusBadge',
     'updateStatusBadgeSvg', 'updateBadgeRefresh', 'updateBadgeCheck', 'updateBadgeDownload',
-    'updateBadgeError', 'launcherUpdateProgress', 'launcherUpdateButton',
-    'launcherUpdateNotesSetting', 'launcherUpdateNotes'].map(name => [name, node()]));
+    'updateBadgeError', 'launcherUpdateProgress', 'launcherUpdateButton'].map(name => [name, node()]));
   for (const element of Object.values(elements)) element.classList.owner = element;
   const calls = [];
   elements.settingsDialog = { querySelector: () => ({ scrollIntoView: () => calls.push('scroll') }) };
@@ -267,11 +292,9 @@ test('update UI follows check, download, and install actions and opens settings 
   assert.deepEqual(calls.slice(3), ['download', 'install']);
 });
 
-test('update UI renders release text safely and reports a failed download only once', async () => {
+test('update UI renders progress text and reports a failed download only once', async () => {
   const { ui, elements, calls, context } = await updateUiFixture();
-  ui.render({ status: 'downloading', progress: 30, releaseNotes: '<script>alert(1)</script>' });
-  assert.equal(elements.launcherUpdateNotes.textContent, '<script>alert(1)</script>');
-  assert.equal(elements.launcherUpdateNotesSetting.hidden, false);
+  ui.render({ status: 'downloading', progress: 30 });
   assert.equal(elements.launcherUpdateButton.textContent, '30%');
   assert.equal(elements.launcherUpdateButton.disabled, true);
   ui.render({ status: 'verifying', progress: 100 });
@@ -284,7 +307,6 @@ test('update UI renders release text safely and reports a failed download only o
   assert.equal(calls.length, 2);
   assert.equal(calls[1].message, 'checksum mismatch');
   assert.equal(elements.updateBadgeError.hidden, false);
-  assert.equal(elements.launcherUpdateNotesSetting.hidden, true);
   const apiFailure = new Error('update server unavailable');
   context.updaterApi.check = async () => { throw apiFailure; };
   await ui.handle();

@@ -100,6 +100,7 @@ function registerAccountIpc({
   ));
   ipcMain.handle('accounts:refresh-skin', (_event, accountId) => getAccountStore().refreshSkin(accountId));
   ipcMain.handle('accounts:remove', (_event, accountId) => getAccountStore().remove(accountId));
+  ipcMain.handle('accounts:sign-out', (_event, accountId) => getAccountStore().signOut(accountId));
   return accountStore ?? getAccountStore;
 }
 

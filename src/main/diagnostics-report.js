@@ -3,16 +3,11 @@ const path = require('node:path');
 const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { redactError } = require('./error-log');
-const { redactGameOutput } = require('./minecraft/game-log');
 
 const MAX_RECORD_BYTES = 512 * 1024;
 
 function diagnosticText(value, homeDirectory = '') {
-  let text = redactError(redactGameOutput(String(value ?? '').slice(0, 8000)))
-    .replace(/((?:client[_-]?secret|api[_-]?key|id[_-]?token|deviceCode|userCode)["']?\s*(?:[:=]\s*|\s+))(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]')
-    .replace(/(\bauthorization["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n,;}]+)/gi, '$1[REDACTED]')
-    .replace(/(\btoken["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]')
-    .replace(/([?&](?:token|key|sig|code)=)[^&\s"']+/gi, '$1[REDACTED]');
+  let text = redactError(String(value ?? '').slice(0, 8000));
   if (homeDirectory) {
     const variants = new Set([String(homeDirectory), String(homeDirectory).replaceAll('\\', '/'),
       String(homeDirectory).replaceAll('\\', '\\\\')]);

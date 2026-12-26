@@ -164,6 +164,7 @@ function updateDownloadLink() {
   const target = downloadTarget(asset);
   const extension = asset?.name.split(".").pop();
   const fileType = extension === "zip" ? "ZIP" : extension;
+  const storageOnly = asset?.storage_only === true;
   const busy = Boolean(downloadController);
   const configured = downloadAvailability === "available" && Boolean(downloadBaseUrl);
   const enabled = Boolean(target?.verifiedMetadata && configured && !busy);
@@ -179,8 +180,8 @@ function updateDownloadLink() {
       : (english ? "Verify and download" : "验证并下载") + (fileType ? ` ${fileType}` : "");
   downloadTurnstile.hidden = !busy || downloadState?.phase !== "authorizing";
   const githubAsset = asset?.archive_of
-    ? latestRelease.assets.find((item) => item.name === asset.archive_of)
-    : asset;
+    ? latestRelease.assets.find((item) => item?.name === asset.archive_of)
+    : storageOnly ? null : asset;
   if (githubAsset) {
     const githubType = githubAsset.name.endsWith(".zip") ? "ZIP" : githubAsset.name.split(".").pop();
     downloadAlternative.href = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${encodeURIComponent(latestRelease.tag_name)}/${encodeURIComponent(githubAsset.name)}`;
@@ -190,15 +191,15 @@ function updateDownloadLink() {
     downloadAlternative.removeAttribute("href");
     downloadAlternative.removeAttribute("download");
   }
-  // Public alternatives remain available even while the verification gateway
-  // is unconfigured or an R2 asset has not been synchronized.
   downloadAlternative.hidden = !githubAsset;
   const size = Number.isSafeInteger(asset?.size) && asset.size > 0
     ? ` · ${(asset.size / 1048576).toFixed(1)} MB` : "";
   const legacyNote = fileType && fileType !== "ZIP"
     ? (english ? " · Original launcher file" : " · 此版本提供原始启动器文件") : "";
   const baseStatus = downloadAvailability === "unavailable"
-    ? (english ? "Human verification is unavailable. Use GitHub or the cloud links below." : "真人验证暂不可用，请使用 GitHub 或下方网盘下载。")
+    ? (english ? "Human verification is unavailable. " : "真人验证暂不可用，") + (storageOnly
+      ? (english ? "Use the cloud links below." : "请使用下方网盘下载。")
+      : (english ? "Use GitHub or the cloud links below." : "请使用 GitHub 或下方网盘下载。"))
     : target && !target.verifiedMetadata
       ? (english ? "Trusted file size or SHA-256 is missing. Use GitHub Releases below." : "缺少可信的文件大小或 SHA-256，请使用下方 GitHub 下载。")
       : target
@@ -244,7 +245,9 @@ function renderWebsiteDownload() {
     complete: english ? "File verified and handed to your browser to save." : "文件已校验，已交给浏览器保存。",
     expired: english ? "Verification or download authorization expired. Verify again to retry." : "验证或下载授权已过期，请重新验证后重试。",
     invalid: english ? "File information or downloaded bytes could not be verified. No file was saved." : "文件信息或下载内容校验失败，未保存文件。",
-    error: english ? "Download did not finish. Verify again to retry, or use GitHub below." : "下载未完成，请重新验证后重试，或使用下方 GitHub 下载。"
+    error: downloadAlternative.hidden
+      ? (english ? "Download did not finish. Verify again to retry." : "下载未完成，请重新验证后重试。")
+      : (english ? "Download did not finish. Verify again to retry, or use GitHub below." : "下载未完成，请重新验证后重试，或使用下方 GitHub 下载。")
   };
   if (state.phase === "downloading") {
     const unit = state.speed >= 1048576 ? "MB" : "KB";

@@ -77,6 +77,8 @@ test('same-name portable updates stage the download and replace only after quitt
   assert.ok(script.includes(manager.updateFilePath));
   assert.ok(script.includes(`Get-Process -Id ${process.pid}`));
   assert.ok(script.indexOf('WaitForExit(200)') < script.indexOf('[IO.File]::Replace($source'));
+  assert.ok(script.includes(`$expectedSha256 = '${manager.transaction.sha256}'`));
+  assert.ok(script.indexOf('Get-FileHash -LiteralPath $source') < script.indexOf('[IO.File]::Replace($source'));
 });
 
 test('renamed portable updates replace the original path without changing the user filename', async () => {
@@ -650,7 +652,6 @@ test('an outdated mirror is skipped until a later source confirms the website ve
   const state = await manager.check({ autoDownload: false });
   assert.equal(state.status, 'available');
   assert.equal(state.availableVersion, '9.9.9');
-  assert.equal(state.releaseNotes, 'verified notes');
   assert.equal(manager.release.assets[0].browser_download_url, blobAsset.browser_download_url);
   assert.equal(requested.length, 4);
   assert.ok(requested.at(-1).startsWith(`${GITHUB_MIRRORS[1]}/`));
@@ -698,11 +699,25 @@ test('known newer website release remains available when GitHub and mirrors are 
   assert.equal(state.availableVersion, '9.9.9');
 });
 
-test('a release older than the installed launcher cannot produce a current result', async () => {
+// 本机版本比公开版本更新（预发布、本地构建、发布页尚未更新）时，本机就是
+// 最新的。原先这种情况会报「发布源返回了较旧版本」，界面看起来像获取启动器
+// 版本失败；现在应稳定地报「已是最新」。
+test('a released tag older than the installed launcher reports current, not an error', async () => {
   const { manager } = fixture({ tag: 'v1.1.0' });
   const state = await manager.check({ autoDownload: false });
-  assert.equal(state.status, 'error');
-  assert.match(state.message, /较旧版本/);
+  assert.equal(state.status, 'current');
+  assert.equal(state.availableVersion, null);
+  assert.match(state.message, /已是最新版本/);
+  assert.doesNotMatch(state.message, /较旧版本/);
+});
+
+test('an older release can never be offered as a downgrade', async () => {
+  // 关键防护：本机版本更新时，旧 tag 不能出现在 availableVersion 里，
+  // 否则界面会提示用户「更新」到更旧的版本。
+  const { manager } = fixture({ tag: 'v1.1.0' });
+  const state = await manager.check({ autoDownload: false });
+  assert.equal(state.availableVersion, null);
+  assert.notEqual(state.status, 'available');
 });
 
 test('Windows portable updates ignore installer assets', () => {
@@ -900,6 +915,26 @@ test('local storage failures stop immediately without trying more download sourc
   }
 });
 
+test('download storage checks reserve Linux backup copies and the macOS baseline/extraction peak', async () => {
+  for (const [platform, assets, expectedReserve, expectedCheck, arch = 'x64'] of [
+    ['win32', githubAssets, 0, 1024],
+    ['linux', [{ ...releaseAssets[3] }], 2048, 3072],
+    ['darwin', [{ ...releaseAssets[5] }], 3072, 4096, 'arm64']
+  ]) {
+    const target = platform === 'linux' ? path.resolve('reserved.AppImage')
+      : platform === 'darwin' ? path.resolve('Reserved.app') : path.resolve('reserved.exe');
+    const { manager } = fixture({ platform, arch, assets, downloadFile: async (_url, targetPath) => targetPath });
+    manager.installationTarget = target;
+    manager.fileSystem.stat = async (filePath) => ({ size: filePath === target ? 2048 : 1024 });
+    assert.equal(await manager.additionalInstallReserve(1024), expectedReserve);
+    const checked = [];
+    const original = manager.assertEnoughStorage.bind(manager);
+    manager.assertEnoughStorage = async (directory, size) => { checked.push(Number(size)); return original(directory, size); };
+    assert.equal((await manager.check()).status, 'downloaded');
+    assert.equal(checked[0], expectedCheck);
+  }
+});
+
 test('a healthy mirror retries from scratch when inherited ranges fail verification', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-update-mixed-ranges-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -941,24 +976,6 @@ test('仅提示策略下发现新版本但不自动下载', async () => {
   assert.equal(calls.download.length, 0);
   assert.equal(calls.updateReady.length, 0);
   assert.equal(calls.updateAvailable.length, 1);
-});
-
-test('更新状态携带 Release 更新日志且超长内容被截断', async () => {
-  const { manager } = fixture();
-  const state = await manager.check({ autoDownload: false });
-  assert.equal(state.releaseNotes, '## 新版本亮点\n- 修复了若干问题\n- 优化下载速度');
-
-  const { manager: longManager } = fixture({ releaseBody: 'x'.repeat(5000) });
-  const longState = await longManager.check({ autoDownload: false });
-  assert.equal(longState.releaseNotes.length, 4001);
-  assert.ok(longState.releaseNotes.endsWith('…'));
-});
-
-test('已是最新版本时更新日志被清空', async () => {
-  const { manager } = fixture({ tag: 'v1.2.0' });
-  const state = await manager.check();
-  assert.equal(state.status, 'current');
-  assert.equal(state.releaseNotes, null);
 });
 
 test('update selection ignores checksums and refuses another architecture', () => {

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { externalLinkTarget, createExternalLinkHandler } = require('../src/main/external-links');
+const { externalLinkTarget, releasePageTarget, createExternalLinkHandler } = require('../src/main/external-links');
 
 test('launcher help, official mod pages, and account links use approved HTTPS hosts', () => {
   for (const url of [
@@ -58,4 +58,14 @@ test('opening a permitted browser link preserves operating system errors', async
   await assert.rejects(handle({ senderFrame: mainFrame,
     sender: { mainFrame, getURL: () => 'file:///launcher/index.html' }
   }, 'https://github.com/'), value => value === error);
+});
+
+test('update notifications build the canonical release page and ignore mirrored metadata URLs', () => {
+  assert.equal(releasePageTarget('2.5.0'),
+    'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v2.5.0');
+  assert.equal(releasePageTarget('v2.5.0'),
+    'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v2.5.0');
+  for (const value of ['../../evil', '2.5.0/../../evil', '2.5.0?x=1', '', null, 'not-a-version']) {
+    assert.equal(releasePageTarget(value), null, String(value));
+  }
 });

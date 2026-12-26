@@ -123,12 +123,12 @@
         </div>
       </footer>
 
-      <dialog id="accountDialog" class="account-dialog">
+      <dialog id="accountDialog" class="account-dialog" aria-labelledby="accountDialogTitle">
         <form method="dialog">
           <header class="dialog-header account-dialog-header">
             <div>
               <p>GAME ACCOUNT</p>
-              <h2>账户管理</h2>
+              <h2 id="accountDialogTitle">账户管理</h2>
             </div>
             <button class="dialog-close" value="cancel" aria-label="关闭账户管理" type="submit">×</button>
           </header>
@@ -170,6 +170,7 @@
             <div class="offline-account-input">
               <input
                 id="offlineNameInput"
+                aria-label="离线玩家名称"
                 type="text"
                 minlength="3"
                 maxlength="16"
@@ -206,6 +207,7 @@
             <div class="yggdrasil-login-grid">
               <input
                 id="littleSkinUsernameInput"
+                aria-label="LittleSkin 邮箱或角色名"
                 type="text"
                 maxlength="254"
                 placeholder="邮箱或角色名"
@@ -213,6 +215,7 @@
               />
               <input
                 id="littleSkinPasswordInput"
+                aria-label="LittleSkin 密码"
                 type="password"
                 maxlength="512"
                 placeholder="LittleSkin 密码"
@@ -229,12 +232,12 @@
         </form>
       </dialog>
 
-      <dialog id="versionDialog" class="version-dialog">
+      <dialog id="versionDialog" class="version-dialog" aria-labelledby="versionDialogTitle">
         <form method="dialog">
           <header class="dialog-header version-dialog-header">
             <div>
               <p>VERSION MANAGER</p>
-              <h2>切换游戏版本</h2>
+              <h2 id="versionDialogTitle">切换游戏版本</h2>
             </div>
             <button class="dialog-close" value="cancel" aria-label="关闭版本管理" type="submit">×</button>
           </header>
@@ -249,6 +252,7 @@
                 <option value="old">远古版本</option>
                 <option value="all">全部版本</option>
               </select>
+              <button id="chooseModpackButton" class="secondary-dialog-button" type="button" title="从本地选择 .mrpack 或 .zip 整合包">导入整合包</button>
             </div>
 
             <div id="versionCatalogCards" class="version-catalog-cards" role="listbox" aria-label="可用 Minecraft 版本" aria-describedby="versionEmpty"></div>
@@ -320,12 +324,12 @@
         </form>
       </dialog>
 
-      <dialog id="settingsDialog" class="settings-dialog">
+      <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsDialogTitle">
         <form method="dialog">
           <header class="dialog-header">
             <div>
               <p>LAUNCH OPTIONS</p>
-              <h2>启动与更新设置</h2>
+              <h2 id="settingsDialogTitle">启动与更新设置</h2>
             </div>
             <button class="dialog-close" value="cancel" aria-label="关闭设置" type="submit" formnovalidate>×</button>
           </header>
@@ -437,16 +441,10 @@
           <div id="launcherUpdateRecovery" class="setting-group" hidden>
             <p id="launcherUpdateRecoveryMessage"></p>
             <div class="task-actions">
+              <button id="launcherUpdateRollbackButton" class="secondary-dialog-button" type="button" hidden>回滚到上一版</button>
               <button id="launcherUpdateRetryButton" class="secondary-dialog-button" type="button">重试安装</button>
               <button id="launcherUpdateKeepButton" class="secondary-dialog-button" type="button">保留当前版</button>
             </div>
-          </div>
-
-          <div id="launcherHistorySetting" class="setting-group" hidden>
-            <button id="launcherHistoryButton" class="secondary-dialog-button" type="button">查看历史更新文件</button>
-            <p>自动保留最近一份回退备份。无更新记录的旧文件由你选择后移入回收站。</p>
-            <ul id="launcherHistoryList" class="history-files" hidden></ul>
-            <button id="launcherHistoryCleanupButton" class="secondary-dialog-button" type="button" hidden>回收选中的文件</button>
           </div>
 
           <div class="setting-group launcher-update-policy-setting">
@@ -456,11 +454,6 @@
               <option value="notify">仅检查并提示，不自动下载</option>
               <option value="off">从不检查更新</option>
             </select>
-          </div>
-
-          <div class="setting-group launcher-update-notes-setting" id="launcherUpdateNotesSetting" hidden>
-            <label>更新日志</label>
-            <pre id="launcherUpdateNotes" class="launcher-update-notes"></pre>
           </div>
 
           <details class="setting-group">

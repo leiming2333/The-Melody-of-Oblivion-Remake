@@ -1,11 +1,45 @@
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { safePath } = require('./installation-files');
 
 const inflateRaw = promisify(zlib.inflateRaw);
-const gunzip = promisify(zlib.gunzip);
+const { Writable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+
+const TAR_GZ_LIMITS = Object.freeze({
+  maxArchiveBytes: 512 * 1024 * 1024,
+  maxExpandedBytes: 2 * 1024 * 1024 * 1024,
+  maxEntries: 50000
+});
+
+async function readBoundedGunzip(archivePath, limits = TAR_GZ_LIMITS) {
+  const bounds = { ...TAR_GZ_LIMITS, ...limits };
+  const stat = await fs.stat(archivePath);
+  if (!stat.isFile() || stat.size > bounds.maxArchiveBytes) throw new Error('压缩包过大，无法安全解压');
+  const chunks = [];
+  let expanded = 0;
+  const input = fsSync.createReadStream(archivePath);
+  const gunzip = zlib.createGunzip();
+  try {
+    await pipeline(input, gunzip, new Writable({
+      write(chunk, _encoding, callback) {
+        expanded += chunk.length;
+        if (expanded > bounds.maxExpandedBytes) {
+          callback(new Error('压缩包解压后的总大小过大'));
+          return;
+        }
+        chunks.push(chunk);
+        callback();
+      }
+    }));
+  } catch (error) {
+    throw error;
+  }
+  return { tar: Buffer.concat(chunks, expanded), bounds };
+}
 
 function normalizeZipPath(entryName) {
   const normalized = String(entryName).replaceAll('\\', '/').replace(/^\/+/, '');
@@ -137,17 +171,20 @@ async function assertArchivePathSafe(root, target) {
   }
 }
 
-async function extractTarGz(archivePath, destination) {
-  const tar = await gunzip(await fs.readFile(archivePath));
+async function extractTarGz(archivePath, destination, limits = {}) {
+  const { tar, bounds } = await readBoundedGunzip(archivePath, limits);
   const links = [];
   const directories = [];
   let globalAttributes = {};
   let nextAttributes = {};
   let offset = 0;
+  let entries = 0;
   while (offset < tar.length) {
     if (offset + 512 > tar.length) throw new Error('TAR 归档文件头不完整');
     const header = tar.subarray(offset, offset + 512);
     if (header.every((byte) => byte === 0)) break;
+    entries += 1;
+    if (entries > bounds.maxEntries) throw new Error('压缩包包含过多文件');
     const checksum = header.reduce((sum, byte, index) => (
       sum + (index >= 148 && index < 156 ? 32 : byte)
     ), 0);

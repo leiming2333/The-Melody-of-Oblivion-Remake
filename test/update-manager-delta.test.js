@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { UpdateManager } = require('../src/main/updater/update-manager');
+const { keyFingerprint, signAsset } = require('../src/main/updater/release-signature');
 
 const targetName = 'The-Melody-of-Oblivion-Remake-Windows-x64.exe';
 const patchName = 'patch-v1.9.3-to-v1.9.4-windows-x64.patch';
@@ -156,6 +157,63 @@ test('falls back from a missing R2 patch mirror to GitHub without using the full
   assert.ok(f.calls.downloads.length >= 2);
   assert.ok(f.calls.downloads.every(url => !url.includes('/full.exe')));
   assert.deepEqual(await fs.readFile(f.manager.updateFilePath), f.newBytes);
+});
+
+async function signedMirrorOnlyFixture(t, { invalidSignature } = {}) {
+  const f = await fixture(t, { patch: false });
+  const tag = f.release.tag_name;
+  const mirrorOrigin = 'https://downloads.melodyoblivion.xyz';
+  const manifestName = 'patch-manifest.json';
+  const manifestText = `${JSON.stringify(f.manifest, null, 2)}\n`;
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', {
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+  f.manager.trustedKeys = [{ keyId: keyFingerprint(publicKey), publicKey }];
+  const signature = (name, bytes) => JSON.stringify(signAsset({
+    tag: name === invalidSignature ? 'v1.9.5' : tag,
+    name, size: Buffer.byteLength(bytes), sha256: sha256(bytes)
+  }, privateKey));
+  const fullSignatureUrl = 'https://example.test/full.exe.sig';
+  f.release.assets.push({ name: `${targetName}.sig`, browser_download_url: fullSignatureUrl });
+  const patchUrl = `${mirrorOrigin}/patches/${tag}/${patchName}`;
+  const manifestUrl = `${mirrorOrigin}/patches/${tag}/${manifestName}`;
+  const manifestSignatureUrl = `${mirrorOrigin}/releases/${tag}/${manifestName}.sig`;
+  const patchSignatureUrl = `${mirrorOrigin}/releases/${tag}/${patchName}.sig`;
+  const replies = new Map([
+    [fullSignatureUrl, signature(targetName, f.newBytes)],
+    [manifestUrl, manifestText],
+    [manifestSignatureUrl, signature(manifestName, manifestText)],
+    [patchSignatureUrl, signature(patchName, f.patchBytes)]
+  ]);
+  const requests = [];
+  f.manager.fetchImpl = async (url) => {
+    requests.push(url);
+    if (replies.has(url)) return response(replies.get(url));
+    if (url.endsWith('/api/latest-release') || url.endsWith('/releases/latest')) return response(f.release);
+    return response('not found', 404);
+  };
+  return { ...f, patchUrl, manifestSignatureUrl, patchSignatureUrl, requests };
+}
+
+test('downloads a signed R2-only patch when GitHub lists just the full package', async t => {
+  const f = await signedMirrorOnlyFixture(t);
+  const state = await f.manager.check();
+  assert.equal(state.status, 'downloaded');
+  assert.match(state.message, /增量更新/);
+  assert.ok(f.requests.includes(f.manifestSignatureUrl));
+  assert.ok(f.requests.includes(f.patchSignatureUrl));
+  assert.deepEqual(f.calls.downloads, [f.patchUrl]);
+  assert.deepEqual(await fs.readFile(f.manager.updateFilePath), f.newBytes);
+});
+
+test('falls back to the full package if a mirror-only patch signature is for another release', async t => {
+  for (const invalidSignature of ['patch-manifest.json', patchName]) {
+    const f = await signedMirrorOnlyFixture(t, { invalidSignature });
+    assert.equal((await f.manager.check()).status, 'downloaded');
+    assert.deepEqual(f.calls.downloads, ['https://example.test/full.exe']);
+    assert.deepEqual(await fs.readFile(f.manager.updateFilePath), f.newBytes);
+  }
 });
 
 test('falls back to the full package when the installed file is not the patch base', async t => {

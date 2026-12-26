@@ -160,19 +160,16 @@ async function updateFixture(t) {
   const { createLauncherUpdateUi } = await import('../src/renderer/modules/launcher-update-ui.mjs');
   const names = ['launcherUpdateStatus', 'launcherVersionMeta', 'updateStatusBadge', 'updateStatusBadgeSvg',
     'updateBadgeRefresh', 'updateBadgeCheck', 'updateBadgeDownload', 'updateBadgeError', 'launcherUpdateProgress',
-    'launcherUpdateButton', 'launcherUpdateNotesSetting', 'launcherUpdateNotes', 'launcherUpdateCancelButton',
-    'launcherUpdateRecovery', 'launcherUpdateRecoveryMessage', 'launcherUpdateRetryButton',
-    'launcherUpdateKeepButton', 'launcherHistorySetting', 'launcherHistoryButton', 'launcherHistoryList', 'launcherHistoryCleanupButton'];
+    'launcherUpdateButton', 'launcherUpdateCancelButton',
+    'launcherUpdateRecovery', 'launcherUpdateRecoveryMessage', 'launcherUpdateRollbackButton',
+    'launcherUpdateRetryButton', 'launcherUpdateKeepButton'];
   const elements = Object.fromEntries(names.map(name => [name, element()]));
   elements.settingsDialog = { querySelector: () => ({ scrollIntoView() {} }) };
   const calls = [], problems = [];
   const context = { elements, ensureSettingsOpen: async () => {}, renderProgressBar: (_element, value) => value ?? null,
     showToast: (...args) => calls.push(['toast', ...args]), showProblem: (...args) => problems.push(args),
     updaterApi: { cancel: async () => ({ status: 'available', availableVersion: '2.0', canCancel: false }),
-      recover: async action => { calls.push(['recover', action]); return { status: 'preparing' }; },
-      listHistory: async () => [{ id: 'one', name: 'old-one.exe', path: 'C:/launcher/old-one.exe', size: 123 },
-        { id: 'two', name: '<script>old-two.exe</script>', path: 'C:/launcher/old-two.exe', size: 234 }],
-      cleanupHistory: async ids => { calls.push(['cleanup', ids]); return { failed: [] }; } } };
+      recover: async action => { calls.push(['recover', action]); return { status: 'preparing' }; } } };
   return { ui: createLauncherUpdateUi(context), context, elements, calls, problems };
 }
 
@@ -195,11 +192,16 @@ test('update cancellation and recovery buttons reflect cancellable, committing a
   assert.deepEqual(f.calls.find(call => call[0] === 'recover'), ['recover', 'retry']);
   assert.equal(e.launcherUpdateRetryButton.disabled, true);
   f.ui.render({ status: 'current', rollbackAvailable: true, rollbackVersion: '1.0' });
-  assert.equal(e.launcherUpdateRecovery.hidden, true);
-  assert.equal(e.launcherUpdateRecoveryMessage.textContent, '');
+  assert.equal(e.launcherUpdateRecovery.hidden, false);
+  assert.match(e.launcherUpdateRecoveryMessage.textContent, /回滚到上一版本 1\.0/);
+  assert.equal(e.launcherUpdateRollbackButton.hidden, false);
+  assert.equal(e.launcherUpdateRollbackButton.textContent, '回滚到 1.0');
+  assert.equal(e.launcherUpdateRollbackButton.disabled, false);
+  assert.equal(e.launcherUpdateRetryButton.hidden, true);
+  assert.equal(e.launcherUpdateKeepButton.hidden, true);
   assert.equal(e.launcherUpdateButton.disabled, false);
   await f.ui.recover('rollback');
-  assert.equal(f.calls.filter(call => call[0] === 'recover').length, 1);
+  assert.deepEqual(f.calls.filter(call => call[0] === 'recover').at(-1), ['recover', 'rollback']);
 });
 
 test('an update cancellation API failure restores its enabled cancel control', async t => {
@@ -220,24 +222,24 @@ test('the update badge opens recovery without starting another check or download
   assert.equal(f.elements.launcherUpdateRecovery.hidden, false);
   assert.equal(f.elements.launcherUpdateRetryButton.hidden, true);
   assert.equal(f.elements.launcherUpdateKeepButton.hidden, false);
+  assert.equal(f.elements.launcherUpdateRollbackButton.hidden, false);
+  assert.equal(f.elements.launcherUpdateRollbackButton.disabled, false);
   await f.ui.handleFromBadge();
   assert.equal(checked, 0);
   assert.equal(f.problems.length, 0);
   assert.equal(f.elements.launcherUpdateButton.focused, true);
 });
 
-test('history cleanup sends only checked opaque IDs and safely renders names before reloading', async t => {
-  const f = await updateFixture(t);
-  await f.ui.loadHistory();
-  assert.equal(f.elements.launcherHistoryList.children.length, 2);
-  await f.ui.cleanupHistory();
-  assert.equal(f.calls.some(call => call[0] === 'cleanup'), false);
-  const second = f.elements.launcherHistoryList.children[1].children[0];
-  assert.equal(second.children[1].textContent, '<script>old-two.exe</script>');
-  second.children[0].checked = true;
-  f.context.updaterApi.listHistory = async () => [];
-  await f.ui.cleanupHistory();
-  assert.deepEqual(f.calls.find(call => call[0] === 'cleanup'), ['cleanup', ['two']]);
-  assert.equal(f.elements.launcherHistoryCleanupButton.hidden, true);
-  assert.equal(f.elements.launcherHistoryCleanupButton.disabled, false);
+test('a confirmed healthy update offers manual rollback, but an active download does not', async t => {
+  const f = await updateFixture(t), e = f.elements;
+  f.ui.render({ status: 'current', currentVersion: '3.0.0', rollbackAvailable: true, rollbackVersion: '2.0.0' });
+  assert.equal(e.launcherUpdateRecovery.hidden, false);
+  assert.equal(e.launcherUpdateRollbackButton.textContent, '回滚到 2.0.0');
+  f.ui.render({ status: 'downloaded', availableVersion: '4.0.0', rollbackAvailable: true, rollbackVersion: '2.0.0' });
+  assert.equal(e.launcherUpdateRecovery.hidden, true);
+  assert.equal(e.launcherUpdateRollbackButton.hidden, true);
+  f.ui.render({ status: 'installing', recovery: { message: '安装中断', actions: ['rollback', 'keep-current'] }, rollbackVersion: '2.0.0' });
+  assert.equal(e.launcherUpdateRollbackButton.hidden, false);
+  assert.equal(e.launcherUpdateRollbackButton.disabled, true);
+  assert.equal(e.launcherUpdateKeepButton.disabled, true);
 });

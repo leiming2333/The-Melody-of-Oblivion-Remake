@@ -100,6 +100,11 @@ test('manual and tagged builds use the same bundle with publication restricted t
   const download = workflow.jobs.release.steps.find(step => step.uses?.startsWith('actions/download-artifact'));
   assert.equal(upload.with.name, download.with.name);
   assert.equal(upload.with.name, 'verified-release-bundle');
+  const releaseSteps = workflow.jobs.release.steps;
+  const prepare = releaseSteps.findIndex(step => step.run?.includes('--draft-only'));
+  const mirror = releaseSteps.findIndex(step => step.run?.includes('scripts/sync-release-to-r2.mjs'));
+  const publish = releaseSteps.findIndex(step => step.run?.includes('--draft=false'));
+  assert.ok(prepare >= 0 && mirror > prepare && publish > mirror);
 });
 
 test('the manual target list selects only valid requested build and smoke jobs', () => {
@@ -212,26 +217,46 @@ test('published release retries are read-only and reject changed bytes before an
   assert.ok(commands.every(args => args[0] === 'api' || args[1] === 'download'));
 });
 
-test('GitHub publication omits generated download ZIPs while retaining the complete mirror bundle', async t => {
+test('GitHub publication omits download ZIPs and patches while retaining the complete mirror bundle', async t => {
   const { signDirectory } = require('../scripts/sign-release.cjs');
   const { keyFingerprint } = require('../src/main/updater/release-signature');
   const f = await fixture(t);
   const manifest = await f.prepare();
+  const from = 'v1.9.3';
+  const target = manifest.assets.find(asset => asset.target === 'windows-x64' && !asset.archiveOf);
+  const patchName = `patch-${from}-to-${manifest.tag}-${target.target}.patch`;
+  const patchPath = path.join(f.output, patchName);
+  await fs.writeFile(patchPath, 'delta fixture');
+  const patch = { target: target.target, platform: target.platform, arch: target.arch, asset: target.name,
+    fromSha256: '1'.repeat(64), toSha256: target.sha256, toSize: target.size, name: patchName,
+    size: (await fs.stat(patchPath)).size, sha256: await hashFile(patchPath) };
+  const patchManifestName = 'patch-manifest.json';
+  const patchManifestPath = path.join(f.output, patchManifestName);
+  const patchManifestText = JSON.stringify({ schemaVersion: 1, from, to: manifest.tag, patches: [patch] });
+  await fs.writeFile(patchManifestPath, patchManifestText);
+  manifest.patchManifest = { size: Buffer.byteLength(patchManifestText), sha256: await hashFile(patchManifestPath) };
+  await fs.writeFile(path.join(f.output, `${patchManifestName}.sha256`), `${manifest.patchManifest.sha256}  ${patchManifestName}\n`);
+  await fs.writeFile(path.join(f.output, 'release-manifest.json'), JSON.stringify(manifest));
   const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
     publicKeyEncoding: { type: 'spki', format: 'pem' }
   });
   const trustedKeys = [{ publicKey, keyId: keyFingerprint(publicKey) }];
   await signDirectory(f.output, { tag: manifest.tag, privateKey, keys: trustedKeys });
-  const archiveNames = manifest.assets.filter(asset => asset.archiveOf).map(asset => asset.name);
-  assert.equal(archiveNames.length, 6);
-  const omitted = archiveNames.flatMap(name => [name, `${name}.sha256`, `${name}.sig`, `${name}.sha256.sig`]);
+  const zipFiles = name => [name, `${name}.sha256`, `${name}.sig`, `${name}.sha256.sig`];
+  const archiveFiles = manifest.assets.filter(asset => asset.name.endsWith('.zip')).flatMap(asset => zipFiles(asset.name));
+  const macFiles = manifest.assets.filter(asset => asset.platform === 'darwin').flatMap(asset => zipFiles(asset.name));
+  assert.equal(archiveFiles.length, 32);
+  assert.equal(macFiles.length, 8);
+  const patchFiles = [patchName, patchManifestName, `${patchManifestName}.sha256`].flatMap(name => [name, `${name}.sig`]);
+  const omitted = [...archiveFiles, ...patchFiles];
   const fullBundle = (await fs.readdir(f.output)).sort();
 
   const commands = [];
   const remote = path.join(f.root, 'remote');
   await fs.mkdir(remote);
   await fs.copyFile(path.join(f.output, omitted[0]), path.join(remote, omitted[0]));
+  await fs.copyFile(path.join(f.output, patchName), path.join(remote, patchName));
   let draft = true;
   const gh = async args => {
     commands.push(args);
@@ -255,15 +280,22 @@ test('GitHub publication omits generated download ZIPs while retaining the compl
     throw new Error(`Unexpected command ${args.join(' ')}`);
   };
 
-  const publish = () => publishRelease(f.output, manifest.tag, 'owner/repo', gh, { trustedKeys });
-  assert.deepEqual(await publish(), { reused: false });
-  assert.equal(draft, false);
+  const publish = (options = {}) => publishRelease(f.output, manifest.tag, 'owner/repo', gh, { trustedKeys, ...options });
+  assert.deepEqual(await publish({ draftOnly: true }), { reused: false });
+  assert.equal(draft, true);
   assert.deepEqual((await fs.readdir(remote)).sort(), fullBundle.filter(name => !omitted.includes(name)));
   assert.deepEqual((await fs.readdir(f.output)).sort(), fullBundle);
+  assert.deepEqual(await publish(), { reused: false });
+  assert.equal(draft, false);
   const publishCommands = commands.length;
   assert.deepEqual(await publish(), { reused: true });
   await fs.copyFile(path.join(f.output, omitted[0]), path.join(remote, omitted[0]));
   await assert.rejects(publish(), /asset set is immutable/);
+  await fs.unlink(path.join(remote, omitted[0]));
+  for (const name of [...patchFiles, ...macFiles]) await fs.copyFile(path.join(f.output, name), path.join(remote, name));
+  assert.deepEqual(await publish(), { reused: true });
+  for (const name of archiveFiles) await fs.copyFile(path.join(f.output, name), path.join(remote, name));
+  assert.deepEqual(await publish(), { reused: true });
   assert.ok(commands.slice(publishCommands).every(args => args[0] === 'api' || args[1] === 'download'));
 });
 
