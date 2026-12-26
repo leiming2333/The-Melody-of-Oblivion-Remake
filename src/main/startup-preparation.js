@@ -10,6 +10,7 @@ const REQUIRED_STARTUP_RESOURCES = Object.freeze([
   'src/renderer/styles.css',
   'src/renderer/renderer.js',
   'src/renderer/modules/module-controller.js',
+  'src/renderer/modules/feedback.js',
   'src/shared/task-errors.js',
   'src/shared/build-info.js'
 ]);

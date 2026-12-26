@@ -63,7 +63,6 @@ function installFeedback(context) {
 }
 
 test('问题提示提供重新登录入口、保留错误信息并重置上次展开状态', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
   let shown = 0;
   const nodes = {
     '#problemDialog': { open: false, showModal() { this.open = true; shown++; } },
@@ -1678,7 +1677,6 @@ test('java readiness stays quiet until the environment detection has settled', (
 });
 
 test('problem dialog offers a one-click Java fix wired to the download flow', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
   const fixCalls = [];
   const nodes = {
     '#problemDialog': { open: false, showModal() { this.open = true; }, close() { this.open = false; } },
