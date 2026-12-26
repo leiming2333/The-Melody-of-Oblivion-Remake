@@ -94,7 +94,7 @@
   },
   "packageManager": "npm@11.13.0",
   "devDependencies": {
-    "electron": "43.4.1",
+    "electron": "43.10.1",
     "electron-builder": "26.18.0",
     "eslint": "10.17.0"
   },
