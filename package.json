@@ -1,6 +1,6 @@
 {
   "name": "melody-of-oblivion-launcher",
-  "version": "2.4.0",
+  "version": "2.6.0",
   "description": "我的世界忘却的旋律启动器",
   "author": {
     "name": "leiming2333",
@@ -52,12 +52,13 @@
     },
     "files": [
       "src/**/*",
+      "assets/app-icon.png",
+      "assets/backgrounds/*.jpg",
       "node_modules/binpatch/**/*",
       "package.json",
       "src/main/accounts/microsoft-client-id.json"
     ],
     "win": {
-      "icon": "src/renderer/assets/app-icon.ico",
       "asarUnpack": [
         "src/renderer/assets/app-icon.ico"
       ],
@@ -71,7 +72,7 @@
       "useZip": false
     },
     "linux": {
-      "icon": "src/renderer/assets/app-icon.png",
+      "icon": "assets/app-icon.png",
       "artifactName": "The-Melody-of-Oblivion-Remake-Linux-${arch}.${ext}",
       "target": [
         "AppImage"

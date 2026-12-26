@@ -26,12 +26,12 @@ const MODULE_STARTUP_RESOURCES = Object.freeze({
   catalog: Object.freeze(['src/renderer/modules/version-catalog-ui.js']),
   appearance: Object.freeze([
     'src/renderer/assets/app-icon.ico',
-    'src/renderer/assets/app-icon.png',
     'src/renderer/assets/app-icon.icns',
-    'src/renderer/assets/backgrounds/wp15225187.jpg',
-    'src/renderer/assets/backgrounds/wp15225191.jpg',
-    'src/renderer/assets/backgrounds/NjGW245.jpg',
-    'src/renderer/assets/backgrounds/640c286f00c515f0fe1c0bc0415bae64~tplv-a9rns2rl98-pc_smart_face_crop-v1_512_384.jpg'
+    'assets/app-icon.png',
+    'assets/backgrounds/scene-05.jpg',
+    'assets/backgrounds/scene-06.jpg',
+    'assets/backgrounds/scene-07.jpg',
+    'assets/backgrounds/scene-08.jpg'
   ])
 });
 

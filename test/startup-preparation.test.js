@@ -217,7 +217,11 @@ test('startup validation covers the local resources referenced by the home page,
     ...[...renderer.matchAll(/import\('\.\/([^']+)'\)/g)].map((match) => match[1]),
     ...[...styles.matchAll(/url\("([^"]+)"\)/g)].map((match) => match[1])
   ];
+  // Startup resources are app-relative, while the page references assets from
+  // src/renderer; resolve each reference against the document that names it.
+  const rendererRoot = path.join(root, 'src/renderer');
   for (const resource of referenced.filter((value) => !/^(?:https?:|data:)/.test(value))) {
-    assert.equal(startupResources.includes(`src/renderer/${resource}`), true, resource);
+    const appRelative = path.relative(root, path.join(rendererRoot, resource)).split(path.sep).join('/');
+    assert.equal(startupResources.includes(appRelative), true, resource);
   }
 });
