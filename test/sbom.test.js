@@ -44,8 +44,8 @@ test('SBOM is deterministic CycloneDX 1.5 with sorted, complete npm components',
     previous = component;
   }
   const blob = sbom.components.find(component => component.name === '@vercel/blob');
-  assert.equal(blob.version, '2.8.1');
-  assert.equal(blob.purl, 'pkg:npm/%40vercel/blob@2.8.1');
+  assert.equal(blob.version, '3.0.1');
+  assert.equal(blob.purl, 'pkg:npm/%40vercel/blob@3.0.1');
   assert.deepEqual(blob.licenses, [{ license: { id: 'Apache-2.0' } }]);
   assert.ok(sbom.components.some(component => component.licenses.some(entry => entry.expression === 'MIT OR CC0-1.0')));
   assert.equal(npmPurl('@scope/pkg', '1.2.3'), 'pkg:npm/%40scope/pkg@1.2.3');

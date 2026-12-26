@@ -95,11 +95,11 @@
   "packageManager": "npm@11.13.0",
   "devDependencies": {
     "electron": "43.4.1",
-    "electron-builder": "26.15.3",
-    "eslint": "10.14.0"
+    "electron-builder": "26.18.0",
+    "eslint": "10.17.0"
   },
   "dependencies": {
-    "@vercel/blob": "2.8.1",
+    "@vercel/blob": "3.0.1",
     "binpatch": "0.4.2",
     "iconv-lite": "0.7.3"
   }
