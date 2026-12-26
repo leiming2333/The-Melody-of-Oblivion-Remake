@@ -24,8 +24,9 @@ const {
   parseCurseForgeManifest, resolveCurseForgeFile, resolveCurseForgeMetadata
 } = require('./modpack-curseforge');
 const { recoverySessionMethods } = require('./modpack-recovery-session');
+// 实例 ID 的格式约束只维护一份，避免与 launch-target 里的同名正则在两处漂移。
+const { INSTANCE_ID_PATTERN } = require('./instance-id');
 
-const INSTANCE_ID_PATTERN = /^[0-9A-Za-z._-]{1,100}$/;
 const ARCHIVE_CACHE_DIR = 'modpack-archives';
 
 async function validatePublicDownloadUrl(value, lookupHost = defaultLookupHost) {

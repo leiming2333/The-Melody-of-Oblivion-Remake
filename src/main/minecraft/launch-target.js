@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { safePath } = require('./installation-files');
-const INSTANCE_ID_PATTERN = /^[0-9A-Za-z._-]{1,100}$/;
+const { INSTANCE_ID_PATTERN } = require('./instance-id');
 
 async function readJson(filePath) {
   try {
