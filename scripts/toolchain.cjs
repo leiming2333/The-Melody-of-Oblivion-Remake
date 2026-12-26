@@ -1,6 +1,6 @@
 'use strict';
 
-const versions = Object.freeze({ node: '26.10.0', npm: '11.13.0', electron: '43.4.1', builder: '26.18.0' });
+const versions = Object.freeze({ node: '26.10.0', npm: '11.13.0', electron: '43.10.1', builder: '26.18.0' });
 
 function npmUserAgent() {
   if (process.env.npm_execpath) {
