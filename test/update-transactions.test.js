@@ -343,6 +343,61 @@ test('a real hidden Windows helper can deliver its ready handshake through pipes
   assert.ok(child.pid > 0);
 });
 
+test('helper failure text drops CLIXML noise but keeps the reason', async () => {
+  const child = fakeChild();
+  const waiting = waitForHelper(() => child, 'test', []);
+  child.stderr.emit('data', Buffer.from('#< CLIXML\r\n<Objs Version="1.1.0.1"><Obj S="progress"><AV>Preparing modules for first use.</AV></Obj></Objs>\r\n更新辅助程序在确认就绪前退出'));
+  child.emit('close', 1);
+  await assert.rejects(waiting, (error) => {
+    assert.match(error.message, /更新辅助程序未就绪（退出码 1）/);
+    assert.match(error.message, /更新辅助程序在确认就绪前退出/);
+    assert.doesNotMatch(error.message, /CLIXML|<Objs|Preparing modules/);
+    return true;
+  });
+});
+
+test('a failing Windows helper records its reason in readable text and a UTF-8 file', { skip: process.platform !== 'win32' }, async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-helper-report-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const runs = path.join(directory, 'runs.txt');
+  const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
+  await assert.rejects(startWindowsHelper({ directory, spawnProcess: spawn,
+    makeScript: () => `[IO.File]::AppendAllText(${literal(runs)}, 'run' + [Environment]::NewLine)
+throw '辅助脚本故意失败'` }), (error) => {
+    assert.match(error.message, /未就绪（退出码 1）/);
+    assert.match(error.message, /辅助脚本故意失败/);
+    assert.doesNotMatch(error.message, /CLIXML|<Objs/);
+    return true;
+  });
+  // The script ran exactly once: the fallback must never repeat a started script.
+  assert.equal((await fs.readFile(runs, 'utf8')).trim(), 'run');
+  const reports = (await fs.readdir(directory)).filter((name) => name.endsWith('.error.txt'));
+  assert.equal(reports.length, 1);
+  const report = await fs.readFile(path.join(directory, reports[0]), 'utf8');
+  assert.match(report, /^message: 辅助脚本故意失败/);
+  assert.match(report, /type: System\.Management\.Automation/);
+});
+
+test('a Windows helper retries from an encoded command when the script file cannot run', { skip: process.platform !== 'win32' }, async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-helper-fallback-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  // Simulates a runner that refuses to execute .ps1 files: the script file is
+  // unparsable, so the helper never starts and leaves no failure report.
+  const fileSystem = { ...fs, writeFile: async (file, data, options) => fs.writeFile(
+    file, String(file).endsWith('.ps1') ? '\ufeffif (' : data, options) };
+  const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
+  const child = await startWindowsHelper({ directory, spawnProcess: spawn, fileSystem,
+    makeScript: ({ readyPath }) => `[IO.File]::WriteAllText(${literal(readyPath)}, 'MELODY_UPDATE_READY')
+Start-Sleep -Milliseconds 800` });
+  assert.ok(child.pid > 0);
+  const files = await fs.readdir(directory);
+  const ready = files.find((name) => name.endsWith('.ready'));
+  assert.ok(ready, 'the encoded retry must deliver the ready marker');
+  assert.equal(await fs.readFile(path.join(directory, ready), 'utf8'), 'MELODY_UPDATE_READY');
+  assert.ok(files.some((name) => name.endsWith('.b64')), 'the retry payload must be staged beside the script');
+  assert.equal(files.some((name) => name.endsWith('.error.txt')), false);
+});
+
 test('Windows helper survives its Node parent exiting after ready', { skip: process.platform !== 'win32' }, async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-helper-survival-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -351,7 +406,7 @@ test('Windows helper survives its Node parent exiting after ready', { skip: proc
     const { startWindowsHelper } = require(${JSON.stringify(require.resolve('../src/main/updater/install-helper'))});
     const file = process.argv[1].replaceAll("'", "''");
     startWindowsHelper({ directory: require('node:path').dirname(process.argv[1]), spawnProcess: spawn,
-      makeScript: ({readyPath, cancelPath}) => "[IO.File]::WriteAllText('" + readyPath.replaceAll("'", "''") + "', 'MELODY_UPDATE_READY'); $p = Get-Process -Id " + process.pid + "; $p.WaitForExit(); if (!(Test-Path -LiteralPath '" + cancelPath.replaceAll("'", "''") + "')) { [IO.File]::WriteAllText('" + file + "', 'survived') }"
+      makeScript: ({readyPath, cancelPath}) => "[IO.File]::WriteAllText('" + readyPath.replaceAll("'", "''") + "', 'MELODY_UPDATE_READY'); $p = Get-Process -Id " + process.pid + " -ErrorAction SilentlyContinue; if ($p) { $p.WaitForExit() }; if (!(Test-Path -LiteralPath '" + cancelPath.replaceAll("'", "''") + "')) { [IO.File]::WriteAllText('" + file + "', 'survived') }"
     }).catch(error => { console.error(error); process.exitCode = 1; });`;
   await promisify(execFile)(process.execPath, ['-e', worker, marker], { windowsHide: true, timeout: 30000 });
   const deadline = Date.now() + 10000;
