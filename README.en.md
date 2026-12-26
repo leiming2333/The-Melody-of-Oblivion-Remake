@@ -56,10 +56,6 @@ The current repository starts a new implementation; its version numbers and code
 
 The automated test suite covers accounts, authentication, downloads, Java selection, launching, loaders, modpacks, settings, local version management, and launcher updates.
 
-## Promotional video
-
-The promotional video is no longer stored in the repository; it is available as an external link:<!-- TODO: promotional video link (to be filled in by the maintainer) -->
-
 ## Actual interface
 
 These screenshots were captured on 2026-11-24 from the `2.2.0` source using isolated data directories, with no accounts or games.
