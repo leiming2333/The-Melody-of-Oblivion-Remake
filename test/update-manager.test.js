@@ -78,7 +78,10 @@ test('same-name portable updates stage the download and replace only after quitt
   assert.ok(script.includes(`Get-Process -Id ${process.pid}`));
   assert.ok(script.indexOf('WaitForExit(200)') < script.indexOf('[IO.File]::Replace($source'));
   assert.ok(script.includes(`$expectedSha256 = '${manager.transaction.sha256}'`));
-  assert.ok(script.indexOf('Get-FileHash -LiteralPath $source') < script.indexOf('[IO.File]::Replace($source'));
+  // Hashing must not depend on the utility module: some hosts report Get-FileHash
+  // as missing, so the helper hashes through the cryptography API.
+  assert.ok(script.indexOf('Get-FileSha256 $source') < script.indexOf('[IO.File]::Replace($source'));
+  assert.ok(!script.includes('Get-FileHash -LiteralPath'));
 });
 
 test('renamed portable updates replace the original path without changing the user filename', async () => {

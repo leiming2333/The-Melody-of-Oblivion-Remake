@@ -37,12 +37,30 @@ function replacementScript(source, destination, parentPid = process.pid, {
   const launch = `Start-Process -FilePath $destination -WindowStyle Hidden${launchArguments.length ? ` -ArgumentList @(${launchArguments.map(literal).join(', ')})` : ''}`;
   return `
 $ErrorActionPreference = 'Stop'
+# A helper spawned from a PowerShell 7 session inherits its PSModulePath, which can
+# hide this engine's own module root; without it utility cmdlets such as
+# Get-FileHash and ConvertFrom-Json cannot auto-load.
+$engineModules = Join-Path $PSHOME 'Modules'
+if ($engineModules -and $env:PSModulePath -notlike "*$engineModules*") {
+  $env:PSModulePath = "$engineModules;$env:PSModulePath"
+}
+Import-Module Microsoft.PowerShell.Utility -ErrorAction SilentlyContinue
 $source = ${literal(source)}
 $destination = ${literal(destination)}
 $backup = ${literal(backupPath)}
 $journal = ${journalPath ? literal(journalPath) : '$null'}
 $transactionId = ${transactionId ? literal(transactionId) : '$null'}
 $expectedSha256 = ${expectedSha256 ? literal(expectedSha256.toLowerCase()) : '$null'}
+function Get-FileSha256([string]$path) {
+  # Windows PowerShell reports Get-FileHash as missing on hosts where the utility
+  # module cannot load, so hash through the cryptography API instead.
+  $stream = [IO.File]::OpenRead($path)
+  try {
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { ([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-', '').ToLowerInvariant() }
+    finally { $algorithm.Dispose() }
+  } finally { $stream.Dispose() }
+}
 function Save-Phase([string]$phase, [string]$message = '') {
   if (-not $journal) { return }
   $report = Get-Content -LiteralPath $journal -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -57,8 +75,20 @@ function Save-Phase([string]$phase, [string]$message = '') {
   } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
 if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Verified update file is missing' }
-if ($expectedSha256 -and (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedSha256) {
-  throw 'Verified update file changed before the installer helper started'
+if ($expectedSha256) {
+  # A freshly written package can be briefly held by Defender or the indexer.
+  # Retry only the read; a digest mismatch stays fatal.
+  $hashDeadline = [DateTime]::UtcNow.AddSeconds(5)
+  while ($true) {
+    try { $actualSha256 = Get-FileSha256 $source; break }
+    catch {
+      if ([DateTime]::UtcNow -ge $hashDeadline) { throw }
+      Start-Sleep -Milliseconds 200
+    }
+  }
+  if ($actualSha256 -ne $expectedSha256) {
+    throw "Verified update file changed before the installer helper started (expected $expectedSha256, found $actualSha256)"
+  }
 }
 Save-Phase 'prepared'
 ${readyPath ? `[IO.File]::WriteAllText(${literal(readyPath)}, 'MELODY_UPDATE_READY')` : ready ? "[Console]::WriteLine('MELODY_UPDATE_READY'); [Console]::Out.Flush()" : ''}
@@ -68,7 +98,7 @@ $replaced = $false
 try { Save-Phase 'applying' } catch { ${launch}; throw }
 while ([DateTime]::UtcNow -lt $deadline) {
   try {
-    if ($expectedSha256 -and (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedSha256) {
+    if ($expectedSha256 -and (Get-FileSha256 $source) -ne $expectedSha256) {
       throw 'Verified update file changed before replacement'
     }
     if (Test-Path -LiteralPath $destination) {
