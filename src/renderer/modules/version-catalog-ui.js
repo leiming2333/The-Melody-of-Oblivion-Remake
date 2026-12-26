@@ -414,7 +414,7 @@
       const version = selectedRemoteVersion();
       const loaderType = loaderTypeSelect.value;
       const loader = selectedLoaderVersion();
-      const busy = Boolean(state.versionDownloadActive || state.fabricApiConfirmationActive || state.versionDeleteActive || state.versionVerifyActive);
+      const busy = Boolean(state.versionDownloadActive || state.fabricApiConfirmationActive || state.versionDeleteActive);
       if (versionCatalog) versionCatalog.disabled = busy;
       versionSearch.disabled = busy;
       versionTypeFilter.disabled = busy;

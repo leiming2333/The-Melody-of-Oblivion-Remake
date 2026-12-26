@@ -164,7 +164,6 @@ let fabricApiUiModule;
 let fabricApiUi;
 let lastDownloadFailed = false;
 let versionDeleteActive = false;
-let versionVerifyActive = false;
 let launchRequestActive = false;
 let downloadCancelRequested = false;
 let activeTaskId = '';
@@ -891,7 +890,6 @@ function getVersionCatalogUi() {
       get javaFixActive() { return javaFixActive; }, set javaFixActive(value) { javaFixActive = value; },
       get fabricApiConfirmationActive() { return fabricApiConfirmationActive; }, set fabricApiConfirmationActive(value) { fabricApiConfirmationActive = value; },
       get versionDeleteActive() { return versionDeleteActive; }, set versionDeleteActive(value) { versionDeleteActive = value; },
-      get versionVerifyActive() { return versionVerifyActive; }, set versionVerifyActive(value) { versionVerifyActive = value; },
       get lastDownloadFailed() { return lastDownloadFailed; }, set lastDownloadFailed(value) { lastDownloadFailed = value; }
     },
         document, minecraft, delay, fallbackLocalVersionResult, fallbackLoaderResult, fallbackVersionResult, loaderNames, versionSelect, versionCatalog, versionCatalogCards, loaderTypeSelect, loaderVersionSelect, versionSearch, versionTypeFilter, versionEmpty, versionSelectionSummary, addFabricApiButton, refreshVersionsButton, downloadVersionButton, useVersionButton, deleteVersionButton, clearVersionSelectionButton, gameStatus, statusBadge, activeGameProfiles, rememberedSelectedGame, rememberSelectedGame, gameProcessKey, updateLaunchButtonState, refreshJavaReadiness, versionTypeName, readableError, showToast, cancelFabricApiConfirmation,
@@ -1021,7 +1019,7 @@ function useSelectedInstalledVersion() {
   const version = selectedRemoteVersion();
   const loader = selectedLoaderVersion();
   if (!version || !loader?.installed || versionDownloadActive || fabricApiConfirmationActive
-    || versionDeleteActive || versionVerifyActive) return;
+    || versionDeleteActive) return;
   const loaderType = loaderTypeSelect.value;
   const label = loaderType === 'vanilla' ? `Minecraft ${version.id}`
     : `Minecraft ${version.id} · ${loaderNames[loaderType]} ${loader.version}`;
@@ -1057,7 +1055,7 @@ async function installVersionSelection({ apiOnly = false, forceReinstall = false
   const loaderType = loaderTypeSelect.value;
   const loader = selectedLoaderVersion();
   if (!version || !loader || versionDownloadActive || fabricApiConfirmationActive
-    || versionDeleteActive || versionVerifyActive) {
+    || versionDeleteActive) {
     return;
   }
   if (apiOnly && (loaderType !== 'fabric' || !loader.installed || !loader.profileId)) return;
@@ -1531,16 +1529,6 @@ cancelDownloadButton.addEventListener('click', async () => {
 
 if (minecraft?.onDownloadProgress) {
   minecraft.onDownloadProgress(updateDownloadProgress);
-}
-
-if (minecraft?.onVerifyProgress) {
-  minecraft.onVerifyProgress((progress) => {
-    if (!versionVerifyActive) return;
-    const total = progress.totalFiles ?? 0;
-    const checked = progress.checkedFiles ?? 0;
-    const percent = total > 0 ? Math.round((checked / total) * 100) : 0;
-    versionEmpty.textContent = `正在检测文件 ${checked}/${total}（${percent}%）`;
-  });
 }
 
 // —— 首页启动状态模块装配（modules/launch-status-ui.js）——
