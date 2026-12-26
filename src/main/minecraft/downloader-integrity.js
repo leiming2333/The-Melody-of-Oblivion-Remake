@@ -4,10 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { verifyJsonBytes } = require('./metadata-schema');
-const { fileMatches } = require('./file-integrity');
-const { installationMarkerPath, safePath } = require('./installation-files');
+const { installationMarkerPath, readInstallationMarkerState } = require('./installation-files');
 const { throwIfAborted } = require('./download-cancellation');
-const { runPool } = require('./downloader-utils');
 const { deduplicateTasks } = require('./downloader-tasks');
 
 const fsPromises = fs.promises;
@@ -40,29 +38,9 @@ async function writeInstallationMarker(gameDirectory, profileId, tasks = [], { c
 }
 
 async function hasValidInstallationMarker(gameDirectory, profileId) {
-  try {
-    const marker = JSON.parse(await fsPromises.readFile(
-      installationMarkerPath(gameDirectory, profileId),
-      'utf8'
-    ));
-    if (marker.schemaVersion !== 1 || marker.profileId !== profileId
-        || !Array.isArray(marker.files) || marker.files.length === 0) {
-      return false;
-    }
-
-    let valid = true;
-    await runPool(marker.files, 8, async (entry) => {
-      if (!valid || typeof entry.path !== 'string') {
-        valid = false;
-        return;
-      }
-      const destination = safePath(gameDirectory, ...entry.path.split('/'));
-      if (!(await fileMatches(destination, { size: entry.size }))) valid = false;
-    });
-    return valid;
-  } catch {
-    return false;
-  }
+  // 安装标记的校验只有一份实现：与 version-manager / loader-manager 使用的
+  // readInstallationMarkerState 一致，避免两套规则对同一个标记给出不同结论。
+  return (await readInstallationMarkerState(gameDirectory, profileId)).complete;
 }
 
 async function replaceFileAtomic(temporary, destination, signal) {
