@@ -5,6 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, safeStorage, shell } = require('electron');
 const { createLazyServices } = require('./lazy-services');
+const { migrateLegacyUserData } = require('./user-data-migration');
 const { registerTaskHandler } = require('../shared/task-errors');
 const { releasePageTarget } = require('./external-links');
 const { hardenWindowContents } = require('./window-security');
@@ -53,6 +54,11 @@ if (process.platform === 'win32') {
 }
 const hasSingleInstanceLock = require('./single-instance').acquireSingleInstance(app, BrowserWindow, createWindow);
 if (!hasSingleInstanceLock) app.quit();
+// 2.7.0 renamed the product, so Electron now derives a new userData folder.
+// Copy accounts and settings from the old folder before any store reads them;
+// the run is idempotent and never blocks startup.
+const userDataMigration = isSmokeTest ? Promise.resolve({ migrated: false, reason: 'smoke-test' })
+  : migrateLegacyUserData({ app }).catch((error) => ({ migrated: false, reason: error.message }));
 const windowHealth = require('./window-health').createWindowHealth({
   BrowserWindow,
   expectedUrl: rendererUrl,
@@ -303,17 +309,27 @@ function createWindow() {
   }
 }
 
+// Business stores are created synchronously, so the first read waits for the
+// legacy copy instead of changing what the factories return.
+let userDataMigrationSettled = !('then' in userDataMigration);
+function requireMigratedUserData() {
+  if (userDataMigrationSettled) return undefined;
+  throw Object.assign(new Error('旧版账户与设置仍在迁移，请稍后重试'), { code: 'USER_DATA_NOT_READY' });
+}
+
 const services = createLazyServices({
   errorLog: () => {
     const { BackgroundDiagnostics } = require('./background-diagnostics');
     return new BackgroundDiagnostics({ app, dialog, BrowserWindow, getSettingsStore });
   },
   accountStore: () => {
+    requireMigratedUserData();
     const { BackgroundAccounts } = require('./accounts/background-accounts');
     const { createSecretCodec } = require('./accounts/secret-codec');
     return new BackgroundAccounts(path.join(app.getPath('userData'), 'accounts.json'), { secretCodec: createSecretCodec(safeStorage) });
   },
   settingsStore: () => {
+    requireMigratedUserData();
     const { BackgroundSettings } = require('./settings/background-settings');
     return new BackgroundSettings(path.join(app.getPath('userData'), 'settings.json'));
   },
@@ -431,6 +447,13 @@ async function initializeBackgroundServices() {
 if (hasSingleInstanceLock) app.whenReady().then(() => {
   startupMetrics.attach(app.getPath('userData'));
   startupMetrics.mark('electron-ready');
+  void userDataMigration.then((report) => {
+    userDataMigrationSettled = true;
+    // Records what happened without exposing file contents.
+    if (report.migrated) {
+      console.log(`USER_DATA_MIGRATED ${JSON.stringify({ copied: report.copied, from: 'legacy' })}`);
+    }
+  });
   require('./accounts/ipc').registerAccountIpc({ app, ipcMain, shell, clipboard, getAccountStore, getSettingsStore, getMicrosoftAuth, getYggdrasilAuth });
   require('./settings/ipc').registerSettingsIpc({ BrowserWindow, dialog, ipcMain, getSettingsStore, getJavaProbeCache, getJavaService });
   require('./minecraft/ipc').registerMinecraftIpc({
