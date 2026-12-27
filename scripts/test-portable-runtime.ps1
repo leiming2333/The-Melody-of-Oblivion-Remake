@@ -12,18 +12,47 @@ $expectedVersion = (Get-Content -Raw (Join-Path $PSScriptRoot '../package.json')
 function Start-Smoke([string]$PathToExe) {
   $reportFile = [IO.Path]::GetTempFileName()
   $oldReport = $env:MELODY_SMOKE_RESULT
+  # verify-packaged.cjs deletes this for the child; Start-Process inherits the
+  # caller's environment, where Electron's Node mode would exit 9 instead of
+  # running the smoke (e.g. when the test runs inside an Electron host).
+  $oldRunAsNode = $env:ELECTRON_RUN_AS_NODE
   try {
     $env:MELODY_SMOKE_RESULT = $reportFile
+    Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
     $child = Start-Process -FilePath $PathToExe -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
     $child | Add-Member -NotePropertyName ReportFile -NotePropertyValue $reportFile
     return $child
-  } finally { $env:MELODY_SMOKE_RESULT = $oldReport }
+  } finally {
+    $env:MELODY_SMOKE_RESULT = $oldReport
+    if ($null -ne $oldRunAsNode) { $env:ELECTRON_RUN_AS_NODE = $oldRunAsNode }
+  }
+}
+
+function Get-SmokeDiagnostics($SmokeProcess) {
+  $lines = @()
+  try {
+    $SmokeProcess.Refresh()
+    $lines += "launcher pid=$($SmokeProcess.Id) exited=$($SmokeProcess.HasExited) title=[$($SmokeProcess.MainWindowTitle)]"
+    $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($SmokeProcess.Id)" -ErrorAction SilentlyContinue
+    foreach ($child in $children) {
+      $lines += "child pid=$($child.ProcessId) name=$($child.Name)"
+      $grandchildren = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($child.ProcessId)" -ErrorAction SilentlyContinue
+      foreach ($g in $grandchildren) { $lines += "  grandchild pid=$($g.ProcessId) name=$($g.Name)" }
+    }
+    if (-not $children) { $lines += 'no child processes: the launcher stalled before ExecWait' }
+    $report = $SmokeProcess.ReportFile
+    $lines += "report bytes=$(if (Test-Path -LiteralPath $report) { (Get-Item -LiteralPath $report).Length } else { 'missing' })"
+  } catch { $lines += "diagnostics failed: $($_.Exception.Message)" }
+  return ($lines -join '; ')
 }
 
 function Wait-Smoke($SmokeProcess, [switch]$AllowForwarded) {
   if (-not $SmokeProcess.WaitForExit(180000)) {
-    Stop-Process -Id $SmokeProcess.Id -Force
-    throw 'Portable smoke test timed out'
+    $diagnostics = Get-SmokeDiagnostics $SmokeProcess
+    # The launcher spawns the real Electron app with ExecWait; a plain Stop-Process
+    # would leave that child running and holding runtime files.
+    & taskkill.exe /PID $SmokeProcess.Id /T /F 2>$null | Out-Null
+    throw "Portable smoke test timed out: $diagnostics"
   }
   $SmokeProcess.Refresh()
   if ($SmokeProcess.ExitCode -ne 0) { throw "Portable smoke test failed: $($SmokeProcess.ExitCode)" }

@@ -1,5 +1,6 @@
 !include "common.nsh"
 !include "extractAppPackage.nsh"
+!include "StrContains.nsh"
 
 CRCCheck off
 WindowIcon Off
@@ -16,6 +17,7 @@ Var ProbeFile
 Var ProcessId
 Var RuntimeGate
 Var RuntimeLease
+Var FailureSmokeTest
 Var /GLOBAL packageArch
 
 Function .onInit
@@ -183,6 +185,20 @@ Section
     StrCmp $RuntimeGate 0 +3
     System::Call 'kernel32::ReleaseMutex(p $RuntimeGate)'
     System::Call 'kernel32::CloseHandle(p $RuntimeGate)'
+    ; The launcher always runs silent (SetSilent in .onInit), so nobody is
+    ; guaranteed to dismiss a modal dialog. An unattended run (the packaged
+    ; smoke passes --smoke-test) must fail fast with a nonzero exit code
+    ; instead of hanging until the caller gives up; a real launch keeps the
+    ; original actionable message.
+    ${StdUtils.GetAllParameters} $R0 0
+    Push $R0
+    Push "--smoke-test"
+    Call StrContains
+    Pop $FailureSmokeTest
+    StrCmp $FailureSmokeTest "" melody_failed_message
+    SetErrorLevel 1
+    Goto done
+  melody_failed_message:
     MessageBox MB_OK|MB_ICONEXCLAMATION "无法准备启动器运行文件。请检查文件夹权限、磁盘空间，或关闭启动器后重试。"
     SetErrorLevel 1
   done:
