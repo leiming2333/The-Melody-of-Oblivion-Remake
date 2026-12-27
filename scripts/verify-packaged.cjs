@@ -17,23 +17,48 @@ function hasAcceptedSafeStorage(result) {
   return result.platform === 'win32' || result.platform === 'darwin';
 }
 
+// A timed-out launcher must not outlive its check. Electron ignores SIGTERM while
+// it shuts down, and a surviving child keeps the inherited stdout pipe open, so
+// the CI step then hangs until the job timeout instead of failing in two minutes.
+function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill('SIGKILL');
+}
+
 async function verify(binary, args = [], {
   timeoutMs = 120000, requirePackaged = true, expectedArch = process.arch, expectedVersion,
   reportPath, artifactPath, emulatedBy = null, requireSafeStorage = requirePackaged
 } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-package-smoke-'));
   const resultFile = path.join(directory, 'result.json');
+  const logFile = path.join(directory, 'smoke-output.log');
   const env = { ...process.env, MELODY_SMOKE_RESULT: resultFile };
   delete env.ELECTRON_RUN_AS_NODE;
   try {
     await new Promise((resolve, reject) => {
       const child = spawn(path.resolve(binary), [...args, '--smoke-test'], { env, stdio: 'inherit', windowsHide: true });
-      const timer = setTimeout(() => { child.kill(); reject(new Error('Packaged application smoke timed out')); }, timeoutMs);
+      // Keep the launcher's own output next to the report so a silent failure
+      // still explains itself after the smoke directory is cleaned up. The child
+      // still inherits stdio, so console output stays visible in CI logs.
+      const captured = [];
+      const capture = chunk => captured.push(chunk);
+      child.stdout?.on('data', capture);
+      child.stderr?.on('data', capture);
+      const tail = () => Buffer.concat(captured).toString('utf8').trim().slice(-2000);
+      const timer = setTimeout(() => {
+        stopChild(child);
+        const output = tail();
+        reject(new Error(`Packaged application smoke timed out${output ? ` after: ${output}` : ''}`));
+      }, timeoutMs);
       child.once('error', error => { clearTimeout(timer); reject(error); });
       child.once('exit', (code, signal) => {
         clearTimeout(timer);
+        void fs.writeFile(logFile, Buffer.concat(captured)).catch(() => {});
         if (code === 0) resolve();
-        else reject(new Error(`Packaged application failed: code=${code}, signal=${signal}`));
+        else {
+          const output = tail();
+          reject(new Error(`Packaged application failed: code=${code}, signal=${signal}${output ? `: ${output}` : ''}`));
+        }
       });
     });
     const result = JSON.parse(await fs.readFile(resultFile, 'utf8'));

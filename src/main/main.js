@@ -24,10 +24,15 @@ const smokeResultArgument = isSmokeTest && process.argv.find((argument) => argum
 const smokeResultPath = isSmokeTest ? (smokeResultArgument
   ? smokeResultArgument.slice('--smoke-result='.length) : process.env.MELODY_SMOKE_RESULT) : undefined;
 if (smokeResultPath && !path.isAbsolute(smokeResultPath)) throw new Error('Smoke result path must be absolute');
+// Windows and macOS keep their own format beside the renderer; the shared PNG the
+// Linux window uses lives in assets/, which is also the source build.linux.icon
+// names. Point every consumer at the file that actually ships.
 const iconFile = process.platform === 'win32' ? 'app-icon.ico'
   : process.platform === 'darwin' ? 'app-icon.icns'
-  : 'app-icon.png';
-const appIconPath = path.join(__dirname, '../renderer/assets', iconFile);
+  : null;
+const appIconPath = iconFile
+  ? path.join(__dirname, '../renderer/assets', iconFile)
+  : path.join(__dirname, '../../assets/app-icon.png');
 const windowsAppId = 'com.melodyofoblivion.launcher';
 const launcherTitle = '忘却的旋律启动器';
 const windowReadiness = new WeakMap();
@@ -279,6 +284,9 @@ function createWindow() {
         } catch (error) {
           safeStorageReport = { available: false, backend: null, roundTrip: false, error: error.message };
         }
+        // A rejected acceptance must say which backend it saw; otherwise a Linux
+        // run without a keyring looks identical to a launcher bug.
+        console.log(`SMOKE_SAFE_STORAGE ${JSON.stringify(safeStorageReport)}`);
         if (smokeResultPath) {
           await fileSystem.writeFile(smokeResultPath, JSON.stringify({
             ok: true, startupReady: true, packaged: app.isPackaged, platform: process.platform, arch: process.arch,
