@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
@@ -8,6 +9,20 @@ const GENERATOR_TOOL = Object.freeze({ vendor: 'Melody of Oblivion', name: 'gene
 
 function compareStrings(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// CycloneDX requires a serialNumber in urn:uuid form, and the attest action
+// rejects a document without one ("Unsupported SBOM format"). A random UUID
+// would make two runs of the same inputs produce different bytes, so derive it
+// from the document body instead: still unique per content, still reproducible.
+function serialNumberFor(body) {
+  const digest = crypto.createHash('sha256').update(JSON.stringify(body)).digest();
+  // Shape the first 16 bytes as a version-4 UUID for validators that check it.
+  const bytes = Buffer.from(digest.subarray(0, 16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function packageNameFromLockPath(lockPath) {
@@ -90,7 +105,7 @@ function buildSbom({ packageJson, lockfile } = {}) {
   const sortedComponents = [...components.values()].sort((a, b) => (
     compareStrings(a.name, b.name) || compareStrings(a.version, b.version) || compareStrings(a.purl, b.purl)
   ));
-  return {
+  const body = {
     bomFormat: 'CycloneDX',
     specVersion: '1.5',
     version: 1,
@@ -100,6 +115,8 @@ function buildSbom({ packageJson, lockfile } = {}) {
     },
     components: sortedComponents
   };
+  // Built last so the serial derives from the full document it identifies.
+  return { ...body, serialNumber: serialNumberFor(body) };
 }
 
 function renderSbom(input) {
