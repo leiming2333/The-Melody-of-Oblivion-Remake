@@ -284,6 +284,9 @@ function createWindow() {
         } catch (error) {
           safeStorageReport = { available: false, backend: null, roundTrip: false, error: error.message };
         }
+        // A rejected acceptance must say which backend it saw; otherwise a Linux
+        // run without a keyring looks identical to a launcher bug.
+        console.log(`SMOKE_SAFE_STORAGE ${JSON.stringify(safeStorageReport)}`);
         if (smokeResultPath) {
           await fileSystem.writeFile(smokeResultPath, JSON.stringify({
             ok: true, startupReady: true, packaged: app.isPackaged, platform: process.platform, arch: process.arch,
