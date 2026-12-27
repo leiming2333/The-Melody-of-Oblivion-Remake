@@ -60,6 +60,7 @@
       "src/main/accounts/microsoft-client-id.json"
     ],
     "win": {
+      "icon": "src/renderer/assets/app-icon.ico",
       "asarUnpack": [
         "src/renderer/assets/app-icon.ico"
       ],
