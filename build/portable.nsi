@@ -87,7 +87,15 @@ Section
   Delete "$ProbeFile"
   Goto acquire
   fallback:
-    StrCpy $CacheRoot "$LOCALAPPDATA\MelodyOfOblivion\runtime"
+    ; This is the only cache location whose name is tied to the product name, so it
+    ; must follow package.json build.productName and stay in step with
+    ; scripts/test-portable-runtime.ps1 and scripts/diagnose-windows-package.ps1.
+    ; The adjacent $EXEDIR\Melody\runtime cache above is product-name independent and
+    ; therefore unaffected. Renaming this directory only costs an existing user whose
+    ; EXE folder is read-only one re-extraction; portable-runtime.js cannot reclaim the
+    ; old directory afterwards (it derives its root from the running executable), so
+    ; leaving the stale folder behind is a known, documented cost of the rename.
+    StrCpy $CacheRoot "$LOCALAPPDATA\MelodyLauncherRecreation\runtime"
     StrCpy $CacheFinal "$CacheRoot\$CacheKey"
     Call CheckCache
     StrCmp $CacheReady 1 launch

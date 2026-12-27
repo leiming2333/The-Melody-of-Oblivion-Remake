@@ -1,25 +1,13 @@
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { fork, spawn, spawnSync } = require('node:child_process');
+const { fork, spawnSync } = require('node:child_process');
 const { createTaskError, serializeTaskError } = require('../shared/task-errors');
+const { DEFAULT_TASKKILL_TIMEOUT_MS, terminateTree } = require('./terminate-tree');
 
 const liveProcesses = new Set();
 
-function terminateTree(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve();
-  if (process.platform !== 'win32') {
-    try { process.kill(-pid, 'SIGKILL'); }
-    catch { try { process.kill(pid, 'SIGKILL'); } catch { /* Already exited. */ } }
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-    killer.once('error', () => {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* Already exited. */ }
-      resolve();
-    });
-    killer.once('close', resolve);
-  });
+function defaultKill(pid) {
+  try { process.kill(pid, 'SIGKILL'); } catch { /* Already exited. */ }
 }
 
 // The exit hook is a last resort for abrupt application shutdown. Normal
@@ -48,14 +36,19 @@ function processFailure(name, details) {
 
 class ModuleProcess extends EventEmitter {
   constructor({ modulePath, moduleName, options = {}, handlers = {}, cancelGraceMs = 8000,
-    forkProcess = fork, workerPath = path.join(__dirname, 'module-worker.js') } = {}) {
+    forkProcess = fork, workerPath = path.join(__dirname, 'module-worker.js'),
+    terminateTimeoutMs = DEFAULT_TASKKILL_TIMEOUT_MS, killProcess = defaultKill } = {}) {
     super();
     if (typeof modulePath !== 'string' || !path.isAbsolute(modulePath)) throw new Error('Module path must be absolute');
     Object.assign(this, { modulePath, moduleName: moduleName ?? path.basename(modulePath, '.js'),
-      options, handlers, cancelGraceMs, forkProcess, workerPath });
+      options, handlers, cancelGraceMs, forkProcess, workerPath, terminateTimeoutMs, killProcess });
     this.sequence = 0;
     this.disposed = false;
     this.worker = null;
+  }
+
+  terminateTree(pid) {
+    return terminateTree(pid, { timeoutMs: this.terminateTimeoutMs, kill: this.killProcess });
   }
 
   async invoke(method, args = [], { signal, onProgress } = {}) {
@@ -187,7 +180,7 @@ class ModuleProcess extends EventEmitter {
       state.terminating = true;
       state.child.ref();
       state.child.channel?.ref();
-      await terminateTree(state.child.pid);
+      await this.terminateTree(state.child.pid);
     }
     return state.closed;
   }
@@ -196,8 +189,8 @@ class ModuleProcess extends EventEmitter {
     if (state.finishing) return state.closed;
     state.finishing = true;
     state.terminating = true;
-    if (process.platform !== 'win32') await terminateTree(state.child.pid);
-    await Promise.all([...state.descendants].map(terminateTree));
+    if (process.platform !== 'win32') await this.terminateTree(state.child.pid);
+    await Promise.all([...state.descendants].map((pid) => this.terminateTree(pid)));
     state.finished = true;
     liveProcesses.delete(state);
     const error = state.failure ?? processFailure(this.moduleName, { exitCode: code, exitSignal });
@@ -220,4 +213,4 @@ async function disposeModuleProcesses() {
   await Promise.allSettled([...liveProcesses].map((state) => state.owner.dispose()));
 }
 
-module.exports = { ModuleProcess, disposeModuleProcesses };
+module.exports = { ModuleProcess, disposeModuleProcesses, terminateTree };

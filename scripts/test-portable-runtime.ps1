@@ -114,7 +114,7 @@ $blockedRoot = Join-Path $fallbackTest 'Melody'
 if (Test-Path -LiteralPath $blockedRoot -PathType Container) { throw 'Fallback fixture already contains a runtime directory' }
 Set-Content -LiteralPath $blockedRoot -Value 'Blocked directory for smoke test'
 Wait-Smoke (Start-Smoke $fallbackExe)
-$fallbackMarker = Join-Path $env:LOCALAPPDATA ('MelodyOfOblivion/runtime/' + $cache.Name + '/.complete')
+$fallbackMarker = Join-Path $env:LOCALAPPDATA ('MelodyLauncherRecreation/runtime/' + $cache.Name + '/.complete')
 if (-not (Test-Path -LiteralPath $fallbackMarker)) { throw 'User-cache fallback failed' }
 $fallbackTime = (Get-Item -LiteralPath $fallbackMarker).LastWriteTimeUtc
 Wait-Smoke (Start-Smoke $fallbackExe)

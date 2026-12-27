@@ -309,27 +309,22 @@ function createWindow() {
   }
 }
 
-// Business stores are created synchronously, so the first read waits for the
-// legacy copy instead of changing what the factories return.
-let userDataMigrationSettled = !('then' in userDataMigration);
-function requireMigratedUserData() {
-  if (userDataMigrationSettled) return undefined;
-  throw Object.assign(new Error('旧版账户与设置仍在迁移，请稍后重试'), { code: 'USER_DATA_NOT_READY' });
-}
-
+// Electron derives the userData folder synchronously, so every lazy store can
+// be built as soon as the app is ready: nothing can read the new folder's files
+// before the legacy copy has finished (see whenReady below). Stores therefore
+// stay synchronous and getAccountStore()/getSettingsStore() keep returning an
+// instance rather than a promise at all their call sites.
 const services = createLazyServices({
   errorLog: () => {
     const { BackgroundDiagnostics } = require('./background-diagnostics');
     return new BackgroundDiagnostics({ app, dialog, BrowserWindow, getSettingsStore });
   },
   accountStore: () => {
-    requireMigratedUserData();
     const { BackgroundAccounts } = require('./accounts/background-accounts');
     const { createSecretCodec } = require('./accounts/secret-codec');
     return new BackgroundAccounts(path.join(app.getPath('userData'), 'accounts.json'), { secretCodec: createSecretCodec(safeStorage) });
   },
   settingsStore: () => {
-    requireMigratedUserData();
     const { BackgroundSettings } = require('./settings/background-settings');
     return new BackgroundSettings(path.join(app.getPath('userData'), 'settings.json'));
   },
@@ -444,16 +439,24 @@ async function initializeBackgroundServices() {
   }
 }
 
-if (hasSingleInstanceLock) app.whenReady().then(() => {
+// Settles the one-time legacy copy and reports it. It always resolves, so a
+// failed or slow migration can never block startup, and it runs before any IPC
+// handler can read a store.
+async function settleUserDataMigration() {
+  const report = await userDataMigration;
+  // Records what happened without exposing file contents.
+  if (report.migrated) {
+    console.log(`USER_DATA_MIGRATED ${JSON.stringify({ copied: report.copied, from: 'legacy' })}`);
+  }
+  return report;
+}
+
+if (hasSingleInstanceLock) app.whenReady().then(async () => {
   startupMetrics.attach(app.getPath('userData'));
   startupMetrics.mark('electron-ready');
-  void userDataMigration.then((report) => {
-    userDataMigrationSettled = true;
-    // Records what happened without exposing file contents.
-    if (report.migrated) {
-      console.log(`USER_DATA_MIGRATED ${JSON.stringify({ copied: report.copied, from: 'legacy' })}`);
-    }
-  });
+  // Await the migration before IPC is registered and before a window exists,
+  // so no store can be constructed while the new folder is half-copied.
+  await settleUserDataMigration();
   require('./accounts/ipc').registerAccountIpc({ app, ipcMain, shell, clipboard, getAccountStore, getSettingsStore, getMicrosoftAuth, getYggdrasilAuth });
   require('./settings/ipc').registerSettingsIpc({ BrowserWindow, dialog, ipcMain, getSettingsStore, getJavaProbeCache, getJavaService });
   require('./minecraft/ipc').registerMinecraftIpc({

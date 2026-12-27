@@ -145,7 +145,8 @@ try {
   $artifacts = @(Get-ChildItem -LiteralPath $ArtifactDirectory -File -Filter '*.exe')
   if ($artifacts.Count -ne 1) { throw 'Expected exactly one original portable EXE' }
   $executable = $artifacts[0].FullName
-  $runtimeRoots = @((Join-Path $artifacts[0].DirectoryName 'Melody/runtime'), (Join-Path $env:LOCALAPPDATA 'MelodyOfOblivion/runtime'))
+  # Must match the fallback in build/portable.nsi and scripts/test-portable-runtime.ps1.
+  $runtimeRoots = @((Join-Path $artifacts[0].DirectoryName 'Melody/runtime'), (Join-Path $env:LOCALAPPDATA 'MelodyLauncherRecreation/runtime'))
   $summary.executable = $executable
   $summary.packageBytes = $artifacts[0].Length
   $summary.packageSha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -19,6 +19,8 @@ const { readModpackManifest, extractModpackArchive } = require('./modpack-archiv
 const { downloadModpackFile, hasCachedModpackFile } = require('./modpack-download-cache');
 const { STAGING_MARKER, createStagingDirectory, removeStagingDirectory,
   releaseStagingDirectory, cleanupStaleStaging } = require('./modpack-staging');
+const { removeModpackTempDirectory, retryPendingModpackTempDirectories } =
+  require('./modpack-temp-cleanup');
 const { parseModrinthIndex } = require('./modpack-modrinth');
 const {
   parseCurseForgeManifest, resolveCurseForgeFile, resolveCurseForgeMetadata
@@ -153,7 +155,10 @@ class ModpackManager {
       const parsed = await parseExtractedPack(temporaryRoot);
       return await operation({ archivePath, ...parsed });
     } finally {
-      await fs.rm(temporaryRoot, { recursive: true, force: true }).catch(() => {});
+      // Cleanup runs on the exit path for every outcome, including abort. It
+      // retries transient Windows sharing locks, never throws and never changes
+      // the install result; a permanent failure stays queued for a later task.
+      await removeModpackTempDirectory(temporaryRoot);
     }
   }
 
@@ -176,6 +181,9 @@ class ModpackManager {
 
   async install(filePath, onProgress = () => {}, { signal, installOptionalFiles = false, ownerId } = {}) {
     throwIfAborted(signal);
+    // Best-effort: retry extracted directories that a previous install could not
+    // delete. Runs alongside the existing stale-staging sweep and is capped.
+    await retryPendingModpackTempDirectories();
     await this.loadRecoverySessions();
     const archivePath = validateModpackFile(filePath);
     const session = { sessionId: crypto.randomUUID(), archivePath, ownerId: ownerId ?? null,

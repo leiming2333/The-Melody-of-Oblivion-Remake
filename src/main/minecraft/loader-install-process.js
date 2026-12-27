@@ -1,6 +1,7 @@
 const path = require('node:path');
-const { fork, spawn, spawnSync } = require('node:child_process');
+const { fork, spawnSync } = require('node:child_process');
 const { createTaskError } = require('../../shared/task-errors');
+const { DEFAULT_TASKKILL_TIMEOUT_MS, terminateTree } = require('../terminate-tree');
 
 const liveInstallations = new Set();
 
@@ -8,29 +9,12 @@ function validPid(pid) {
   return Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid;
 }
 
-function terminateTree(pid) {
-  if (!validPid(pid)) return Promise.resolve();
-  if (process.platform !== 'win32') {
-    try { process.kill(-pid, 'SIGKILL'); }
-    catch { try { process.kill(pid, 'SIGKILL'); } catch { /* Already exited. */ } }
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-    killer.once('error', () => {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* Already exited. */ }
-      resolve();
-    });
-    killer.once('close', resolve);
-  });
-}
-
 function terminateTreeSync(pid) {
   if (!validPid(pid)) return;
   if (process.platform === 'win32') {
     try {
       const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true, stdio: 'ignore', timeout: 2000
+        windowsHide: true, stdio: 'ignore', timeout: DEFAULT_TASKKILL_TIMEOUT_MS
       });
       if (!result.error && result.status === 0) return;
     } catch { /* Fall back to stopping the known process. */ }
@@ -54,8 +38,16 @@ process.once('exit', () => {
 class LoaderInstallProcess {
   constructor(options = {}) {
     Object.assign(this, options);
+    // The tree kill is bounded by default (see terminate-tree.js). These two
+    // knobs mirror ModuleProcess so the shutdown chain stays testable with a
+    // stalled killer on any platform.
+    this.terminateTimeoutMs ??= DEFAULT_TASKKILL_TIMEOUT_MS;
     this.installations = new Set();
     this.disposed = false;
+  }
+
+  terminateTree(pid) {
+    return terminateTree(pid, { timeoutMs: this.terminateTimeoutMs, kill: this.killProcess });
   }
 
   installLoader(request, onProgress = () => {}, { signal } = {}) {
@@ -98,7 +90,7 @@ class LoaderInstallProcess {
         // Kill the entire tree, so an orphaned Java installer cannot keep writing.
         cancelTimer = setTimeout(() => {
           if (settled) return;
-          void terminateTree(child.pid);
+          void this.terminateTree(child.pid);
         }, this.cancelGraceMs ?? 8000);
         cancelTimer.unref?.();
       };
@@ -126,8 +118,8 @@ class LoaderInstallProcess {
         cleanup();
         // A crashed worker can leave Java running. Retain task ownership until
         // its reported descendants are stopped, before any new writer starts.
-        if (process.platform !== 'win32') await terminateTree(child.pid);
-        await Promise.all([...descendants].map(terminateTree));
+        if (process.platform !== 'win32') await this.terminateTree(child.pid);
+        await Promise.all([...descendants].map((pid) => this.terminateTree(pid)));
         release();
         if (signal?.aborted) { reject(createTaskError('TASK_CANCELLED', '下载已取消')); return; }
         if (failure) { reject(failure); return; }
