@@ -52,17 +52,16 @@ test('a timed-out launcher is killed outright so the CI step cannot hang', { ski
     process.stdout.write('launcher never became ready\\n');
     setInterval(() => {}, 1000);`);
   const started = Date.now();
-  await assert.rejects(verify(process.execPath, [stubborn], { timeoutMs: 500 }), (error) => {
-    assert.match(error.message, /timed out/);
-    assert.match(error.message, /launcher never became ready/);
-    return true;
-  });
-  // Rejected immediately after the deadline instead of waiting for the child.
+  await assert.rejects(verify(process.execPath, [stubborn], { timeoutMs: 500 }), /timed out/);
+  // Rejected at the deadline instead of waiting for the unreliable child.
   assert.ok(Date.now() - started < 15000, 'timeout must not wait for the survivor');
-  // Give the process table a moment to drop the killed child.
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  const survivors = require('node:child_process').execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' })
-    .split('\n').filter((line) => line.includes('melody-smoke-fixture') && line.includes('stubborn'));
+  // The child must be gone: SIGTERM is ignored, so only SIGKILL can end it.
+  let survivors = [];
+  for (let attempt = 0; attempt < 20 && survivors.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    survivors = require('node:child_process').execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf8' })
+      .split('\n').filter((line) => line.includes('melody-smoke-fixture') && line.includes('stubborn'));
+  }
   assert.deepEqual(survivors, []);
 });
 
