@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$Executable = 'release/build/windows-x64/The-Melody-of-Oblivion-Remake-Windows-x64.exe',
   [ValidateSet('x64', 'ia32', 'arm64')][string]$ExpectedArch = 'x64'
 )
@@ -55,7 +55,13 @@ function Wait-Smoke($SmokeProcess, [switch]$AllowForwarded) {
     throw "Portable smoke test timed out: $diagnostics"
   }
   $SmokeProcess.Refresh()
-  if ($SmokeProcess.ExitCode -ne 0) { throw "Portable smoke test failed: $($SmokeProcess.ExitCode)" }
+  if ($SmokeProcess.ExitCode -ne 0) {
+    # portable.nsi writes which stage gave up; without it a non-zero exit only
+    # says "the launcher failed" and hides a cache or lock problem behind it.
+    $failureLog = Join-Path (Split-Path -Parent $exePath) 'Melody\portable-failure.log'
+    $detail = if (Test-Path -LiteralPath $failureLog) { (Get-Content -Raw -LiteralPath $failureLog).Trim() -replace '\s+', ' ' } else { 'no failure log' }
+    throw "Portable smoke test failed: $($SmokeProcess.ExitCode) ($detail)"
+  }
   try {
     $contents = Get-Content -Raw -LiteralPath $SmokeProcess.ReportFile
     if (-not $contents -and $AllowForwarded) { return }
