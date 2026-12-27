@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'src/**'
+      - 'assets/**'
       - 'scripts/**'
       - 'build/**'
       - 'package*.json'

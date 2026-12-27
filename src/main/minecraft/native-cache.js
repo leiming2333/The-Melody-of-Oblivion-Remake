@@ -1,9 +1,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const { safePath } = require('./installation-files');
 
 const pending = new Map();
+// Windows holds files that were just extracted open for a moment; these are the
+// codes that means, and the only ones worth a second attempt.
+const TRANSIENT_CLEANUP_CODES = new Set(['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY']);
+const STAGING_RETRY_DELAY_MS = 100;
 
 async function digest(filePath) {
   const hash = crypto.createHash('sha256');
@@ -86,7 +91,22 @@ async function prepareCache(cacheRoot, key, archivePath, archiveDigest, excludes
     }
     return { directory, files };
   } finally {
-    await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
+    // `staging` is ours alone and was renamed away on the publishing path, so a
+    // failure here is a transient Windows sharing lock (an antivirus or indexer
+    // touching the freshly written DLLs). One short retry absorbs it. A directory
+    // that survives both attempts stays in launcher-cache as `.extract-*`, which
+    // no later launch reads, so it is never queued for another retry.
+    await removeLeftoverStaging(staging).catch(() => {});
+  }
+}
+
+async function removeLeftoverStaging(staging) {
+  try {
+    await fs.rm(staging, { recursive: true, force: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT' || !TRANSIENT_CLEANUP_CODES.has(error.code)) return;
+    await delay(STAGING_RETRY_DELAY_MS);
+    await fs.rm(staging, { recursive: true, force: true });
   }
 }
 

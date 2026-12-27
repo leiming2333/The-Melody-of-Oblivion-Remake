@@ -22,5 +22,35 @@
     "lines": 88,
     "branches": 72,
     "functions": 82
+  },
+  "java-runtime": {
+    "include": "src/main/minecraft/java-{runtime,probe-cache,launch-arguments}.js",
+    "lines": 78,
+    "branches": 78,
+    "functions": 82
+  },
+  "managed-java-runtime": {
+    "include": "src/main/minecraft/managed-java-runtime.js",
+    "lines": 93,
+    "branches": 79,
+    "functions": 79
+  },
+  "user-data-migration": {
+    "include": "src/main/user-data-migration.js",
+    "lines": 90,
+    "branches": 86,
+    "functions": 95
+  },
+  "ipc-sender": {
+    "include": "src/main/ipc-sender.js",
+    "lines": 95,
+    "branches": 87,
+    "functions": 95
+  },
+  "window-health": {
+    "include": "src/main/window-health.js",
+    "lines": 95,
+    "branches": 95,
+    "functions": 84
   }
 }

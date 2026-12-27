@@ -30,6 +30,47 @@ jobs:
           name: source-coverage
           path: coverage/
           if-no-files-found: warn
+  check-windows:
+    name: Windows source tests
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          skip-electron: 'true'
+      # A real Windows JVM lets java-launch-arguments.test.js verify argfiles and
+      # Java 8 manifest JARs end to end instead of skipping every native case.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          set-default: 'false'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '8'
+          set-default: 'false'
+      - name: Resolve the JDK homes required by the native Java test
+        shell: pwsh
+        # Node spawns these with Windows paths, so keep them native: cygpath -u
+        # rewrites C:\... to /c/..., which path.join turns into \c\... and spawn
+        # then reports as ENOENT. Fail loudly instead of letting the native Java
+        # case skip silently when a JDK home is missing.
+        run: |
+          foreach ($pair in @(
+            @{ Name = 'MELODY_JAVA_TEST_HOME'; Value = $env:JAVA_HOME_21_X64 },
+            @{ Name = 'MELODY_JAVA8_TEST_HOME'; Value = $env:JAVA_HOME_8_X64 }
+          )) {
+            if (-not $pair.Value) { throw "$($pair.Name): the JDK home is not set" }
+            foreach ($tool in 'java.exe', 'javac.exe', 'jar.exe') {
+              $path = Join-Path $pair.Value "bin\$tool"
+              if (-not (Test-Path -LiteralPath $path)) { throw "$($pair.Name): $path is missing" }
+            }
+            "$($pair.Name)=$($pair.Value)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+      - name: Run the full test suite on Windows
+        run: npm test
   website:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
