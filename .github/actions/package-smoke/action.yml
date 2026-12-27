@@ -38,6 +38,24 @@ runs:
         $previous = Join-Path "release/upgrade-fixtures/$env:SMOKE_TARGET" (Split-Path -Leaf $env:SMOKE_ARTIFACT)
         node scripts/verify-upgrade.cjs --target $env:SMOKE_TARGET --artifact $env:SMOKE_ARTIFACT --previous-artifact $previous --report "package-reports/upgrade-$env:SMOKE_TARGET.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Start a Linux secret service for safeStorage
+      if: runner.os == 'Linux' && inputs.emulated != 'true'
+      shell: bash
+      # safeStorage only reports a protected backend when a Secret Service is
+      # reachable. Without this the launcher falls back to basic_text, and the
+      # acceptance correctly refuses a package whose credentials are not
+      # encrypted with an OS key.
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends gnome-keyring libsecret-1-0 dbus-x11 >/dev/null
+        eval "$(dbus-launch --sh-syntax)"
+        echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_PID=$DBUS_SESSION_BUS_PID" >> "$GITHUB_ENV"
+        rm -rf "$HOME/.local/share/keyrings"
+        mkdir -p "$HOME/.local/share/keyrings"
+        echo 'melody-smoke' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+        gnome-keyring-daemon --start --components=secrets >/dev/null
     - name: Linux package and upgrade smoke
       if: runner.os == 'Linux' && inputs.emulated != 'true'
       shell: bash
