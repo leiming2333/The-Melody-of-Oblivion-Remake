@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 
-const USER_AGENT = 'melody-of-oblivion-launcher-updater';
+const USER_AGENT = 'melody-launcher-recreation-updater';
 const DEFAULT_SEGMENT_THRESHOLD = 4 * 1024 * 1024;
 const MIN_SEGMENT_SIZE = 1024 * 1024;
 

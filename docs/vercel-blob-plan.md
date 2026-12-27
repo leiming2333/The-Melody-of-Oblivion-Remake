@@ -25,7 +25,7 @@
   "tag_name": "vX.Y.Z",
   "assets": [
     {
-      "name": "The-Melody-of-Oblivion-Remake-Windows-x64.exe",
+      "name": "MelodyLauncherRecreation-Windows-x64.exe",
       "platform": "Windows-x64",
       "size": 93960000,
       "digest": "sha256:<64 位十六进制值>",

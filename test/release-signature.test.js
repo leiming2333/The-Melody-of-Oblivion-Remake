@@ -20,7 +20,7 @@ function keyPair() {
 const key = keyPair();
 const otherKey = keyPair();
 const trusted = [{ keyId: key.keyId, publicKey: key.publicKey }];
-const metadata = { tag: 'v2.2.0', name: 'The-Melody-of-Oblivion-Remake-Windows-x64.exe', size: 27, sha256: 'a'.repeat(64) };
+const metadata = { tag: 'v2.2.0', name: 'MelodyLauncherRecreation-Windows-x64.exe', size: 27, sha256: 'a'.repeat(64) };
 const invalidSignature = error => error.code === 'UPDATE_SIGNATURE_INVALID';
 const encoded = value => JSON.stringify(value);
 

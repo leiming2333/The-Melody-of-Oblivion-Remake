@@ -4,11 +4,11 @@ const { keys: releaseTrustKeys } = require('../src/main/updater/release-trust.js
 const { isPublicBlobUrl, isStableRelease, isTrustedObjectStorageUrl, withBlobDownloads,
   objectStorageBase, withObjectStorageDownloads } = require('../src/shared/release-metadata');
 
-const REPOSITORY = 'leiming2333/The-Melody-of-Oblivion-Remake';
+const REPOSITORY = 'leiming2333/MelodyLauncherRecreation';
 const RELEASE_API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 const RELEASE_MANIFEST = 'release-manifest.json';
-const NATIVE_WITH_ARCHIVE = /^The-Melody-of-Oblivion-Remake-(?:Windows-(?:x64|ia32|arm64)\.exe|Linux-(?:x64|arm64|armv7l)\.AppImage)$/;
-const MACOS_INSTALLERS = ['The-Melody-of-Oblivion-Remake-macOS-x64.zip', 'The-Melody-of-Oblivion-Remake-macOS-arm64.zip'];
+const NATIVE_WITH_ARCHIVE = /^MelodyLauncherRecreation-(?:Windows-(?:x64|ia32|arm64)\.exe|Linux-(?:x64|arm64|armv7l)\.AppImage)$/;
+const MACOS_INSTALLERS = ['MelodyLauncherRecreation-macOS-x64.zip', 'MelodyLauncherRecreation-macOS-arm64.zip'];
 const SHA256 = /^sha256:[a-f\d]{64}$/i;
 
 function uniqueAsset(assets, name) {

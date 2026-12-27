@@ -1,6 +1,6 @@
 'use strict';
 
-const prefix = 'The-Melody-of-Oblivion-Remake';
+const prefix = 'MelodyLauncherRecreation';
 // The last column marks targets whose runtime acceptance runs under QEMU user
 // mode because GitHub hosts no 32-bit ARM runner. Reports from those targets
 // are recorded as emulated, never as native. No target uses it today: an

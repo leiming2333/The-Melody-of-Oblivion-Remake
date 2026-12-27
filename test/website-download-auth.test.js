@@ -4,7 +4,7 @@ const websiteCdnConfig = require('../src/shared/website-cdn-config.json');
 
 const modulePromise = import('../website-download-auth.mjs');
 const tag = 'v1.9.3';
-const asset = 'The-Melody-of-Oblivion-Remake-Windows-x64.exe';
+const asset = 'MelodyLauncherRecreation-Windows-x64.exe';
 const expectedUrl = `${websiteCdnConfig.baseUrl}/releases/${tag}/${asset}`;
 function authorization(url = expectedUrl, expires = Math.floor(Date.now() / 1000) + 900) {
   return { url: `${url}?expires=${expires}&signature=${'s'.repeat(43)}`, expiresAt: new Date(expires * 1000).toISOString() };

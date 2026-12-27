@@ -1,4 +1,4 @@
-const ASSET_NAME = /^The-Melody-of-Oblivion-Remake-(?:v(\d+\.\d+\.\d+)-)?(?:Windows-(?:Setup-)?(?:x64|ia32|arm64)\.exe|Windows-(?:x64|ia32|arm64)\.zip|Linux-(?:x64|arm64|armv7l)\.(?:AppImage|zip)|macOS-(?:x64|arm64)\.zip)$/;
+const ASSET_NAME = /^MelodyLauncherRecreation-(?:v(\d+\.\d+\.\d+)-)?(?:Windows-(?:Setup-)?(?:x64|ia32|arm64)\.exe|Windows-(?:x64|ia32|arm64)\.zip|Linux-(?:x64|arm64|armv7l)\.(?:AppImage|zip)|macOS-(?:x64|arm64)\.zip)$/;
 
 async function findBlob(pathname) {
   if (!process.env.BLOB_READ_WRITE_TOKEN) return null;
@@ -35,7 +35,7 @@ module.exports = async function download(request, response) {
     return;
   }
 
-  const destination = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`;
+  const destination = `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`;
   if (source === 'blob') {
     const blob = await findBlob(`releases/${tag}/${asset}`);
     if (blob) {

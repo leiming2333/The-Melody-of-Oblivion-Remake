@@ -4,7 +4,7 @@
 
 ## 安全维护范围
 
-安全修复优先面向[最新公开稳定版本](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest)。旧版本不单独维护，请升级到最新稳定版；如果无法升级，请在报告中说明原因。`main` 分支和预发布版本的问题也欢迎报告，但这些版本可能尚未完成稳定版验收。
+安全修复优先面向[最新公开稳定版本](https://github.com/leiming2333/MelodyLauncherRecreation/releases/latest)。旧版本不单独维护，请升级到最新稳定版；如果无法升级，请在报告中说明原因。`main` 分支和预发布版本的问题也欢迎报告，但这些版本可能尚未完成稳定版验收。
 
 本政策涵盖本仓库维护的 Electron 启动器、官网与 API、Cloudflare 下载网关，以及构建、发布和更新流程。可报告的问题包括凭据泄露、沙箱或 IPC 边界绕过、路径穿越、不安全的归档解压、下载或更新校验绕过，以及未授权访问。
 
@@ -14,9 +14,9 @@
 
 请将报告发送至 **[leiming2333@qq.com](mailto:leiming2333@qq.com)**，由维护者 [@leiming2333](https://github.com/leiming2333) 处理。建议邮件主题为 `[Security] 简要描述`。
 
-仓库启用 GitHub 私密漏洞报告后，也可以通过 [Report a vulnerability](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/security/advisories/new) 报告。如果该入口不可用，请直接发邮件。
+仓库启用 GitHub 私密漏洞报告后，也可以通过 [Report a vulnerability](https://github.com/leiming2333/MelodyLauncherRecreation/security/advisories/new) 报告。如果该入口不可用，请直接发邮件。
 
-请勿在公开 Issue、PR、讨论或评论中发布未修复漏洞的细节、利用代码或敏感信息。普通功能故障和兼容性问题可以使用[错误报告表单](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/issues/new?template=bug_report.yml)；社区行为问题请参阅[行为准则](CODE_OF_CONDUCT.md)。
+请勿在公开 Issue、PR、讨论或评论中发布未修复漏洞的细节、利用代码或敏感信息。普通功能故障和兼容性问题可以使用[错误报告表单](https://github.com/leiming2333/MelodyLauncherRecreation/issues/new?template=bug_report.yml)；社区行为问题请参阅[行为准则](CODE_OF_CONDUCT.md)。
 
 ## 报告内容
 
@@ -40,7 +40,7 @@
 
 ### Supported Versions and Scope
 
-Security fixes prioritize the [latest public stable release](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest). Older releases are not maintained separately; upgrade to the latest stable release, or explain in your report if you cannot. Reports affecting `main` or prereleases are also welcome, although these versions may not have completed stable-release validation.
+Security fixes prioritize the [latest public stable release](https://github.com/leiming2333/MelodyLauncherRecreation/releases/latest). Older releases are not maintained separately; upgrade to the latest stable release, or explain in your report if you cannot. Reports affecting `main` or prereleases are also welcome, although these versions may not have completed stable-release validation.
 
 This policy covers the Electron launcher, website and APIs, Cloudflare download gateway, and build, release, and update processes maintained in this repository. Relevant issues include credential exposure, sandbox or IPC boundary bypasses, path traversal, unsafe archive extraction, download or update verification bypasses, and unauthorized access.
 
@@ -50,9 +50,9 @@ Report vulnerabilities in third-party services, mods, modpacks, Java, and loader
 
 Email **[leiming2333@qq.com](mailto:leiming2333@qq.com)**, monitored by maintainer [@leiming2333](https://github.com/leiming2333). A suggested subject is `[Security] Brief description`.
 
-You may also use [Report a vulnerability](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/security/advisories/new) when GitHub private vulnerability reporting is enabled for this repository. If that entry point is unavailable, email the report directly.
+You may also use [Report a vulnerability](https://github.com/leiming2333/MelodyLauncherRecreation/security/advisories/new) when GitHub private vulnerability reporting is enabled for this repository. If that entry point is unavailable, email the report directly.
 
-Do not publish details of unpatched vulnerabilities, exploit code, or sensitive information in public issues, pull requests, discussions, or comments. Use the [bug report form](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/issues/new?template=bug_report.yml) for ordinary functional or compatibility issues and the [Code of Conduct](CODE_OF_CONDUCT.md#english) for community behavior reports.
+Do not publish details of unpatched vulnerabilities, exploit code, or sensitive information in public issues, pull requests, discussions, or comments. Use the [bug report form](https://github.com/leiming2333/MelodyLauncherRecreation/issues/new?template=bug_report.yml) for ordinary functional or compatibility issues and the [Code of Conduct](CODE_OF_CONDUCT.md#english) for community behavior reports.
 
 ### What to Include
 

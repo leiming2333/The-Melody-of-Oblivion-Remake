@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: 开发与贡献指南 / Development and contributing
-    url: https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/blob/main/CONTRIBUTING.md
+    url: https://github.com/leiming2333/MelodyLauncherRecreation/blob/main/CONTRIBUTING.md
     about: 查看开发环境、测试用例和提交 PR 的流程。
   - name: 安全问题 / Security reports
-    url: https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/blob/main/SECURITY.md
+    url: https://github.com/leiming2333/MelodyLauncherRecreation/blob/main/SECURITY.md
     about: 按安全政策私密报告至 leiming2333@qq.com；勿在公开 Issue 中发布漏洞细节。Report vulnerabilities privately; do not disclose details in public issues.
   - name: 行为准则 / Code of Conduct
-    url: https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/blob/main/CODE_OF_CONDUCT.md
+    url: https://github.com/leiming2333/MelodyLauncherRecreation/blob/main/CODE_OF_CONDUCT.md
     about: 查看社区标准与私密举报方式。Read community standards and private reporting instructions.

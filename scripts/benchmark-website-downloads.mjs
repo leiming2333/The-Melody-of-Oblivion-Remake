@@ -66,7 +66,7 @@ async function main() {
   const sources = [
     { label: 'R2', url: `https://downloads.melodyoblivion.xyz${path}` },
     { label: 'Blob', url: `${BLOB}${path}` },
-    { label: 'GitHub', url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${release.tag_name}/${name}` }
+    { label: 'GitHub', url: `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${release.tag_name}/${name}` }
   ].filter(source => (!sourceFilter || source.label.toLowerCase() === sourceFilter)
     && (source.label !== 'GitHub' || !asset.archive_of));
   console.log(`Read-only sample benchmark: ${release.tag_name}, ${name}, ${rounds} rounds, 4 MiB per mode/source/round.`);

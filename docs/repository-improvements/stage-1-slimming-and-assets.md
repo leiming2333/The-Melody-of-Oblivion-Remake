@@ -130,7 +130,7 @@ assert.equal(startupResources.includes(appRelative), true, resource);
 | `npm run test:coverage` | 通过，**1162 项全绿**，`all files` 92.56% / 81.39% / 88.81%，门禁未调低 |
 | `npm run smoke` | 通过，`{"ok":true,"startupReady":true,"packaged":false,...}` |
 | `npm run build:win` | 打包阶段通过，产出 `win-unpacked`；最终 portable EXE 阶段因 7-Zip 无法在含中文的路径写入而中断（见疑似问题 2） |
-| `node scripts/verify-packaged.cjs … "win-unpacked/Melody of Oblivion Launcher.exe"` | **通过**，`{"ok":true,"startupReady":true,"packaged":true,...}` |
+| `node scripts/verify-packaged.cjs … "win-unpacked/MelodyLauncherRecreation.exe"` | **通过**，`{"ok":true,"startupReady":true,"packaged":true,...}` |
 
 打包产物内容核对（关键，确认 `files` 改动没有漏掉资源）：
 
@@ -152,7 +152,7 @@ src\renderer\assets\app-icon.icns
    `assets/app-icon.png` 并补上存在性测试，见上文第 2 节。
 
 2. **7-Zip / electron-builder 无法在含中文的仓库路径下写包（环境问题）**：构建在
-   `release\build\windows-x64\melody-of-oblivion-launcher-2.4.0-x64.nsis.7z` 处报
+   `release\build\windows-x64\The-Melody-of-Oblivion-Remake-2.4.0-x64.nsis.7z` 处报
    `Access is denied (0x5)`。`win-unpacked` 已正常生成，失败发生在压缩归档步骤。
    同一路径下 `SMOKE`、`test:coverage` 首次运行也遇到写入被拒，重启终端后恢复，
    怀疑与本机沙箱/安全软件对该中文路径的 ACL 或锁有关。非代码缺陷，但会让本地

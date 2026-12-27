@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 const websiteCdnConfig = require('../src/shared/website-cdn-config.json');
 
-const filename = 'The-Melody-of-Oblivion-Remake-Windows-x64.exe';
+const filename = 'MelodyLauncherRecreation-Windows-x64.exe';
 const tag = 'v1.9.3';
 const unsignedUrl = `${websiteCdnConfig.baseUrl}/releases/${tag}/${filename}`;
 const secret = 'unit-test-worker-authorization-secret-at-least-32';
 const env = { DOWNLOAD_AUTH_SECRET: secret };
 const r2Url = `https://downloads.melodyoblivion.xyz/releases/${tag}/${filename}`;
 const blobUrl = `https://4rgpxcwwpeiy2uij.public.blob.vercel-storage.com/releases/${tag}/${filename}`;
-const githubUrl = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${tag}/${filename}`;
+const githubUrl = `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${tag}/${filename}`;
 const segmentBytes = 1024 * 1024;
 const workerModule = import('../cloudflare/download-worker.mjs');
 
@@ -92,7 +92,7 @@ test('signed ZIP paths for every architecture fall back from R2 to Blob', async 
     'Linux-arm64', 'Linux-armv7l', 'macOS-x64', 'macOS-arm64'];
   const bytes = new Uint8Array([80, 75, 3, 4]);
   for (const target of targets) {
-    const archive = `The-Melody-of-Oblivion-Remake-${target}.zip`;
+    const archive = `MelodyLauncherRecreation-${target}.zip`;
     const pathname = `/releases/${tag}/${archive}`;
     const calls = [];
     const worker = createDownloadWorker({ cache: null, fetchImpl: async url => {

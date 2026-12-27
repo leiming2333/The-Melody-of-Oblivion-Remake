@@ -9,7 +9,7 @@ const zlib = require('node:zlib');
 const { UpdateManager } = require('../src/main/updater/update-manager');
 const { keyFingerprint, signAsset } = require('../src/main/updater/release-signature');
 
-const targetName = 'The-Melody-of-Oblivion-Remake-Windows-x64.exe';
+const targetName = 'MelodyLauncherRecreation-Windows-x64.exe';
 const patchName = 'patch-v1.9.3-to-v1.9.4-windows-x64.patch';
 
 function sha256(value) {
@@ -71,7 +71,7 @@ async function fixture(t, { patch = true, corruptPatch = false, currentFile = nu
         { name: 'patch-manifest.json', browser_download_url: 'https://example.test/patch-manifest.json',
           size: Buffer.byteLength(manifestText), digest: `sha256:${sha256(manifestText)}` },
         { name: patchName,
-          browser_download_url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v1.9.4/${patchName}`,
+          browser_download_url: `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v1.9.4/${patchName}`,
           size: patchBytes.length, digest: `sha256:${sha256(patchBytes)}` }
       ] : [])
     ]
@@ -242,7 +242,7 @@ test('macOS retains one verified zip base and removes older cached versions', as
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-macos-base-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const zip = Buffer.from('verified official macOS zip');
-  const asset = { name: 'The-Melody-of-Oblivion-Remake-macOS-arm64.zip', size: zip.length };
+  const asset = { name: 'MelodyLauncherRecreation-macOS-arm64.zip', size: zip.length };
   const source = path.join(root, 'downloaded.zip');
   await fs.writeFile(source, zip);
   const oldDirectory = path.join(root, 'userData', 'update-base', '1.9.3');
@@ -314,7 +314,7 @@ test('a rejected staging junction is left alone during delta fallback', { skip: 
 
 test('patch downloads use release mirrors, never the package proxy', () => {
   const f = new UpdateManager({ platform: 'win32', arch: 'x64', app: {}, fileSystem: fs, hashFile: async () => 'a'.repeat(64) });
-  const url = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v1.9.4/${patchName}`;
+  const url = `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v1.9.4/${patchName}`;
   const candidates = f.downloadCandidates(url, patchName);
   assert.equal(candidates[0].url, url);
   assert.ok(candidates.some(candidate => candidate.url.includes('ghproxy.net')));

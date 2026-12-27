@@ -55,7 +55,7 @@ const manifest = {
   to: 'v1.9.4',
   patches: [{
     name: 'patch-v1.9.3-to-v1.9.4-windows-x64.patch',
-    asset: 'The-Melody-of-Oblivion-Remake-Windows-x64.exe',
+    asset: 'MelodyLauncherRecreation-Windows-x64.exe',
     target: 'windows-x64',
     size: 1024,
     sha256: 'a'.repeat(64),

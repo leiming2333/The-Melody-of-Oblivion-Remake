@@ -1,20 +1,20 @@
 <div align="center">
-  <img src="assets/app-icon.png" width="96" alt="Melody of Oblivion Launcher icon">
+  <img src="assets/app-icon.png" width="96" alt="忘却的旋律启动器 icon">
 
-# Melody of Oblivion Launcher
+# 忘却的旋律启动器 (MelodyLauncherRecreation)
 
 **A modern, independent remake of the classic Chinese Minecraft: Java Edition launcher “忘却的旋律”.**
 
 [English](README.en.md) · [简体中文](README.md)
 
-[Download](https://melodyoblivion.xyz/#download) · [GitHub Releases](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases)
+[Download](https://melodyoblivion.xyz/#download) · [GitHub Releases](https://github.com/leiming2333/MelodyLauncherRecreation/releases)
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Node.js](https://img.shields.io/badge/Node.js-26.10.0-green.svg)](https://nodejs.org/)
 [![Electron](https://img.shields.io/badge/Electron-43.10.1-9feaf9.svg)](https://www.electronjs.org/)
 [![Minecraft](https://img.shields.io/badge/Minecraft-Java_Edition-62b74a.svg)](https://www.minecraft.net/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#platform-coverage-and-prerequisites)
-[![Source](https://img.shields.io/badge/Source-v2.6.0-red.svg)](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake)
+[![Source](https://img.shields.io/badge/Source-v2.7.0-red.svg)](https://github.com/leiming2333/MelodyLauncherRecreation)
 </div>
 
 > [!IMPORTANT]
@@ -22,7 +22,7 @@
 
 ## About this project
 
-Melody of Oblivion Launcher is an Electron-based Minecraft: Java Edition launcher built from scratch. It keeps the quiet, compact character associated with the old launcher while replacing its internals with a modern download, account, Java-runtime, mod-loader, and launch pipeline.
+MelodyLauncherRecreation is the project name of 忘却的旋律启动器, an Electron-based Minecraft: Java Edition launcher built from scratch. It keeps the quiet, compact character associated with the old launcher while replacing its internals with a modern download, account, Java-runtime, mod-loader, and launch pipeline.
 
 This is an independent tribute. It is **not** an official update, a continuation of the original source code, or a project endorsed by the original developer, Mojang Studios, or Microsoft.
 

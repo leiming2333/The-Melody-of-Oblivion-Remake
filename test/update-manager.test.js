@@ -63,7 +63,7 @@ test('Windows replacement waits for Electron exit even after its EXE unlocks, pr
 });
 
 test('same-name portable updates stage the download and replace only after quitting', async () => {
-  const name = 'The-Melody-of-Oblivion-Remake-Windows-x64.exe';
+  const name = 'MelodyLauncherRecreation-Windows-x64.exe';
   const { manager, calls } = fixture({ assets: [{ ...releaseAssets[0], name }] });
   const directory = path.resolve('portable-update-fixture');
   manager.env = { PORTABLE_EXECUTABLE_DIR: directory, PORTABLE_EXECUTABLE_FILE: path.join(directory, name) };
@@ -165,7 +165,7 @@ test('failed Linux replacement restores the original executable', async (t) => {
 });
 
 for (const [label, currentName] of [
-  ['same-name', 'The-Melody-of-Oblivion-Remake-Linux-x64.AppImage'],
+  ['same-name', 'MelodyLauncherRecreation-Linux-x64.AppImage'],
   ['renamed', '我的启动器.AppImage']
 ]) {
   test(`${label} Linux updates stage independently and preserve the running file as a backup`, async (t) => {
@@ -174,7 +174,7 @@ for (const [label, currentName] of [
     const current = path.join(directory, currentName);
     await fs.writeFile(current, 'previous build');
     const bytes = Buffer.from('new verified build');
-    const asset = { ...releaseAssets[3], name: 'The-Melody-of-Oblivion-Remake-Linux-x64.AppImage',
+    const asset = { ...releaseAssets[3], name: 'MelodyLauncherRecreation-Linux-x64.AppImage',
       size: bytes.length, digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` };
     let stagedPath = null;
     const { manager } = fixture({ platform: 'linux', assets: [asset],
@@ -203,7 +203,7 @@ for (const [label, currentName] of [
 test('failed same-name Linux replacement retains the old AppImage, prior backup and staged update', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-appimage-failure-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  const name = 'The-Melody-of-Oblivion-Remake-Linux-x64.AppImage';
+  const name = 'MelodyLauncherRecreation-Linux-x64.AppImage';
   const current = path.join(directory, name);
   await fs.writeFile(current, 'previous build');
   await fs.writeFile(`${current}.old`, 'older backup');
@@ -251,16 +251,16 @@ test('manual update checks read the current download policy', async () => {
   assert.equal(calls.download.length, 1);
 });
 const releaseAssets = [
-  { name: 'The-Melody-of-Oblivion-Remake-v9.9.9-Windows-x64.exe', browser_download_url: 'https://example.com/win-x64.exe', size: 1024 },
-  { name: 'The-Melody-of-Oblivion-Remake-v9.9.9-Windows-ia32.exe', browser_download_url: 'https://example.com/win-ia32.exe', size: 1024 },
-  { name: 'The-Melody-of-Oblivion-Remake-v9.9.9-Windows-arm64.exe', browser_download_url: 'https://example.com/win-arm64.exe', size: 1024 },
-  { name: 'The-Melody-of-Oblivion-Remake-v9.9.9-Linux-x64.AppImage', browser_download_url: 'https://example.com/linux-x64.AppImage', size: 1024 },
-  { name: 'The-Melody-of-Oblivion-Remake-v9.9.9-Linux-armv7l.AppImage', browser_download_url: 'https://example.com/linux-armv7l.AppImage', size: 1024 },
-  { name: 'The-Melody-of-Oblivion-Remake-v9.9.9-macOS-arm64.zip', browser_download_url: 'https://example.com/mac-arm64.zip', size: 1024 }
+  { name: 'MelodyLauncherRecreation-v9.9.9-Windows-x64.exe', browser_download_url: 'https://example.com/win-x64.exe', size: 1024 },
+  { name: 'MelodyLauncherRecreation-v9.9.9-Windows-ia32.exe', browser_download_url: 'https://example.com/win-ia32.exe', size: 1024 },
+  { name: 'MelodyLauncherRecreation-v9.9.9-Windows-arm64.exe', browser_download_url: 'https://example.com/win-arm64.exe', size: 1024 },
+  { name: 'MelodyLauncherRecreation-v9.9.9-Linux-x64.AppImage', browser_download_url: 'https://example.com/linux-x64.AppImage', size: 1024 },
+  { name: 'MelodyLauncherRecreation-v9.9.9-Linux-armv7l.AppImage', browser_download_url: 'https://example.com/linux-armv7l.AppImage', size: 1024 },
+  { name: 'MelodyLauncherRecreation-v9.9.9-macOS-arm64.zip', browser_download_url: 'https://example.com/mac-arm64.zip', size: 1024 }
 ].map((asset) => ({ ...asset, digest: `sha256:${fixtureHash}` }));
 
 const githubAssets = [
-  { name: 'The-Melody-of-Oblivion-Remake-v9.9.9-Windows-x64.exe', browser_download_url: 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v9.9.9/The-Melody-of-Oblivion-Remake-v9.9.9-Windows-x64.exe', size: 1024 }
+  { name: 'MelodyLauncherRecreation-v9.9.9-Windows-x64.exe', browser_download_url: 'https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v9.9.9/MelodyLauncherRecreation-v9.9.9-Windows-x64.exe', size: 1024 }
 ].map((asset) => ({ ...asset, digest: `sha256:${fixtureHash}` }));
 
 function fixture({
@@ -302,7 +302,7 @@ function fixture({
       json: async () => ({
         tag_name: tag,
         body: releaseBody,
-        html_url: 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v9.9.9',
+        html_url: 'https://github.com/leiming2333/MelodyLauncherRecreation/releases/tag/v9.9.9',
         assets
       })
     })),
@@ -374,7 +374,7 @@ test('检查 Release 发现新版本后自动后台下载', async () => {
   assert.equal(state.progress, 100);
   assert.equal(calls.download.length, 1);
   assert.match(calls.download[0].url, /win-x64\.exe$/);
-  assert.match(calls.download[0].targetPath, /The-Melody-of-Oblivion-Remake-v9\.9\.9-Windows-x64\.exe\.part$/);
+  assert.match(calls.download[0].targetPath, /MelodyLauncherRecreation-v9\.9\.9-Windows-x64\.exe\.part$/);
 });
 
 test('已是最新版本时不触发下载', async () => {
@@ -472,7 +472,7 @@ test('Release 接口直连失败时自动尝试镜像源', async () => {
         status: 200,
         json: async () => ({
           tag_name: 'v9.9.9',
-          html_url: 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v9.9.9',
+          html_url: 'https://github.com/leiming2333/MelodyLauncherRecreation/releases/tag/v9.9.9',
           assets: releaseAssets
         })
       };
@@ -481,7 +481,7 @@ test('Release 接口直连失败时自动尝试镜像源', async () => {
   const state = await manager.check();
   assert.equal(state.status, 'downloaded');
   assert.equal(requestedUrls[0], 'https://melodyoblivion.xyz/api/latest-release');
-  assert.equal(requestedUrls[1], 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest');
+  assert.equal(requestedUrls[1], 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest');
   assert.ok(requestedUrls[2].startsWith(`${GITHUB_MIRRORS[0]}/https://api.github.com/`));
 });
 
@@ -633,7 +633,7 @@ test('stale mirrors cannot hide a known newer website release after GitHub fails
   const state = await manager.check({ autoDownload: false });
   assert.equal(state.status, 'available');
   assert.equal(state.availableVersion, '9.9.9');
-  assert.ok(requested.includes(`${GITHUB_MIRRORS.at(-1)}/https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest`));
+  assert.ok(requested.includes(`${GITHUB_MIRRORS.at(-1)}/https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest`));
 });
 
 test('an outdated mirror is skipped until a later source confirms the website version', async () => {
@@ -725,7 +725,7 @@ test('an older release can never be offered as a downgrade', async () => {
 
 test('Windows portable updates ignore installer assets', () => {
   const setup = { ...releaseAssets[0],
-    name: 'The-Melody-of-Oblivion-Remake-v9.9.9-Windows-Setup-x64.exe' };
+    name: 'MelodyLauncherRecreation-v9.9.9-Windows-Setup-x64.exe' };
   const assets = [setup, ...releaseAssets];
   assert.equal(pickAsset(assets, 'win32', 'x64'), releaseAssets[0]);
   assert.equal(pickAsset([setup], 'win32', 'x64'), null);
@@ -771,7 +771,7 @@ test('Blob manifests download the matching platform directly without a client to
   const assets = releaseAssets.map((asset) => ({
     ...asset,
     browser_download_url: `https://fixture.public.blob.vercel-storage.com/releases/v9.9.9/${asset.name}`,
-    github_download_url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v9.9.9/${asset.name}`
+    github_download_url: `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v9.9.9/${asset.name}`
   }));
   for (const [platform, arch] of [['win32', 'x64'], ['win32', 'ia32'], ['win32', 'arm64'], ['linux', 'x64'], ['linux', 'arm'], ['darwin', 'arm64']]) {
     const { manager, calls } = fixture({ assets, platform, arch });
@@ -1027,7 +1027,7 @@ test('real file verification accepts valid bytes and removes a tampered update',
   const binary = {
     name: 'Launcher-v9.9.9-Windows-x64.exe',
     browser_download_url: 'https://fixture.public.blob.vercel-storage.com/releases/v9.9.9/update.exe',
-    github_download_url: 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v9.9.9/update.exe',
+    github_download_url: 'https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v9.9.9/update.exe',
     size: expected.length,
     digest: `sha256:${crypto.createHash('sha256').update(expected).digest('hex')}`
   };

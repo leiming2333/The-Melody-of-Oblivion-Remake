@@ -167,7 +167,7 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
   ], trustedKeys);
   const metadata = JSON.parse(await readFile(metadataPath, 'utf8'));
   if (metadata.tagName !== tag) throw new Error('GitHub release metadata does not match the requested tag');
-  const repository = env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake';
+  const repository = env.GITHUB_REPOSITORY || 'leiming2333/MelodyLauncherRecreation';
   const githubAssetNames = metadata.assets && new Set(metadata.assets.map(asset => asset.name));
   const githubDownload = name => !githubAssetNames || githubAssetNames.has(name)
     ? { github_download_url: `https://github.com/${repository}/releases/download/${encode(tag)}/${encode(name)}` }

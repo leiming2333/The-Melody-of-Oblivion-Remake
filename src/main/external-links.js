@@ -35,7 +35,7 @@ function externalLinkTarget(value) {
 function releasePageTarget(version) {
   const normalized = String(version ?? '').replace(/^v/i, '');
   if (!/^\d+\.\d+\.\d+$/.test(normalized)) return null;
-  return `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v${normalized}`;
+  return `https://github.com/leiming2333/MelodyLauncherRecreation/releases/tag/v${normalized}`;
 }
 
 function createExternalLinkHandler({ shell, BrowserWindow, rendererUrl }) {

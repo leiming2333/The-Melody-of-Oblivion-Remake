@@ -1,4 +1,4 @@
-const USER_AGENT = 'melody-of-oblivion-launcher-updater';
+const USER_AGENT = 'melody-launcher-recreation-updater';
 const SAMPLE_BYTES = 64 * 1024;
 const PROBE_TIMEOUT_MS = 3000;
 const MIN_SPEED_BYTES_PER_SECOND = 100 * 1024;

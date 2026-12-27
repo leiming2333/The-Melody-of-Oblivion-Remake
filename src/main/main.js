@@ -33,7 +33,7 @@ const iconFile = process.platform === 'win32' ? 'app-icon.ico'
 const appIconPath = iconFile
   ? path.join(__dirname, '../renderer/assets', iconFile)
   : path.join(__dirname, '../../assets/app-icon.png');
-const windowsAppId = 'com.melodyofoblivion.launcher';
+const windowsAppId = 'com.melodymanrecreation.launcher';
 const launcherTitle = '忘却的旋律启动器';
 const windowReadiness = new WeakMap();
 const preparedWindows = new WeakSet();

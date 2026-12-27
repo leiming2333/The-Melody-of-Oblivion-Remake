@@ -11,8 +11,8 @@
 ```powershell
 node --version
 npm --version
-git clone https://github.com/leiming2333/The-Melody-of-Oblivion-Remake.git
-cd The-Melody-of-Oblivion-Remake
+git clone https://github.com/leiming2333/MelodyLauncherRecreation.git
+cd MelodyLauncherRecreation
 npm ci
 npm run verify:dev-toolchain
 npm run check

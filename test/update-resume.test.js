@@ -11,7 +11,7 @@ const { UpdateManager } = require('../src/main/updater/update-manager');
 const MiB = 1024 * 1024;
 const content = Buffer.alloc(5 * MiB, 0x5a);
 const digest = crypto.createHash('sha256').update(content).digest('hex');
-const assetName = 'The-Melody-of-Oblivion-Remake-Linux-x64.AppImage';
+const assetName = 'MelodyLauncherRecreation-Linux-x64.AppImage';
 
 function managerOptions({ root, target, url, version = '1.0.0' }) {
   const asset = { name: assetName, browser_download_url: url, size: content.length, digest: `sha256:${digest}` };
@@ -21,7 +21,7 @@ function managerOptions({ root, target, url, version = '1.0.0' }) {
       quit() {}, relaunch() {} },
     platform: 'linux', arch: 'x64', installationTarget: target, env: { APPIMAGE: target },
     trustedKeys: [], rankCandidates: null,
-    fetchImpl: async () => Response.json({ tag_name: 'v2.0.0', assets: [asset], html_url: 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v2.0.0' })
+    fetchImpl: async () => Response.json({ tag_name: 'v2.0.0', assets: [asset], html_url: 'https://github.com/leiming2333/MelodyLauncherRecreation/releases/tag/v2.0.0' })
   };
 }
 

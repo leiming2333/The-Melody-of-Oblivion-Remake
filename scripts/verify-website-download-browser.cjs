@@ -21,10 +21,10 @@ const hash = createHash('sha256').update(bytes).digest('hex');
 const targets = ['Windows-x64', 'Windows-ia32', 'Windows-arm64', 'macOS-arm64', 'macOS-x64',
   'Linux-x64', 'Linux-arm64', 'Linux-armv7l'];
 const assets = targets.map(target => {
-  const name = `The-Melody-of-Oblivion-Remake-${target}.zip`;
+  const name = `MelodyLauncherRecreation-${target}.zip`;
   return { name, size: bytes.length, digest: `sha256:${hash}`, object_storage_verified: true,
     object_storage_download_url: `https://downloads.melodyoblivion.xyz/releases/${tag}/${name}`,
-    browser_download_url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${tag}/${name}` };
+    browser_download_url: `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${tag}/${name}` };
 });
 const fixtureEnv = {
   TURNSTILE_SITE_KEY: 'offline-browser-fixture-site-key',
@@ -286,7 +286,7 @@ async function main() {
   await click('[data-fixture-turnstile]');
   await waitFor("document.querySelector('#download-progress-text').textContent.includes('已校验')");
   const file = await fileSaved;
-  assert.equal(path.basename(file), 'The-Melody-of-Oblivion-Remake-Windows-x64.zip');
+  assert.equal(path.basename(file), 'MelodyLauncherRecreation-Windows-x64.zip');
   const saved = await fs.readFile(file);
   assert.equal(saved.length, bytes.length);
   assert.equal(createHash('sha256').update(saved).digest('hex'), hash);

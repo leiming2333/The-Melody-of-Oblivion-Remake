@@ -19,13 +19,13 @@
 
 ## 短期缓解：只从官方链路取得便携版
 
-1. 优先使用 [GitHub Releases](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases) 的 `v2.6.0` 资产，或官网经校验的下载入口。不要从第三方网盘、群文件或“加速下载站”取得可执行文件。
+1. 优先使用 [GitHub Releases](https://github.com/leiming2333/MelodyLauncherRecreation/releases) 的 `v2.6.0` 资产，或官网经校验的下载入口。不要从第三方网盘、群文件或“加速下载站”取得可执行文件。
 2. 下载 `.exe`、对应的 `.sha256`、`.exe.sig`，以及受信任源码中的 `src/main/updater/release-trust.json`。先核对公钥指纹 `7e5ccc6204ba9faad1b9afbb5baff26ff4ba2be922a0b32a8caed1e0987ca0fb`，再验签，不能只比较同源下载的哈希。
 3. 在仓库根目录、已放置官方资产的 PowerShell 中可用现有验签函数核对 Ed25519 元数据与文件字节：
 
 ```powershell
 $tag = 'v2.6.0'
-$name = 'The-Melody-of-Oblivion-Remake-Windows-x64.exe'
+$name = 'MelodyLauncherRecreation-Windows-x64.exe'
 $expected = @{ tag = $tag; name = $name; size = (Get-Item -LiteralPath $name).Length }
 $signature = & node -e "const fs=require('fs');const {verifyAssetSignature}=require('./src/main/updater/release-signature');const sig=verifyAssetSignature(fs.readFileSync(process.argv[1],'utf8'),{tag:process.argv[2],name:process.argv[3],size:Number(process.argv[4])},JSON.parse(fs.readFileSync('src/main/updater/release-trust.json','utf8')).keys);console.log(sig.sha256);" "$name.sig" $tag $name $expected.size
 $actual = (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
