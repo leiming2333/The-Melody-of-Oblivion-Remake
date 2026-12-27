@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const { extractArchive, extractNativeArchive, extractTarGz } = require('./archive-extraction');
 const {
   mavenPathFromName,
@@ -14,7 +15,6 @@ const { offlineUuidForSkinModel } = require('../accounts/account-store');
 const { copyCachedNativeArchive } = require('./native-cache');
 const { createGameLog, gameLogSecrets, redactGameOutput } = require('./game-log');
 const { prepareJavaArguments } = require('./java-launch-arguments');
-
 const LAUNCHER_NAME = 'melody-of-oblivion';
 const LAUNCHER_VERSION = require('../../shared/build-info').version;
 const { platformName: minecraftPlatform, ruleMatches, rulesAllow } = require('./platform-rules');
@@ -345,7 +345,7 @@ async function prepareLaunch({
       memoryMb: maximumMemory
     };
   } catch (error) {
-    await fs.rm(nativesDirectory, { recursive: true, force: true }).catch(() => {});
+    await removeNativesDirectory(nativesDirectory);
     throw error;
   }
 }
@@ -455,7 +455,7 @@ class MinecraftLauncher {
       }
       child.once('close', async (code, signal) => {
         await gameLog?.close(`Exited with code ${code ?? 'unknown'}${signal ? `; signal ${signal}` : ''}`);
-        await fs.rm(prepared.nativesDirectory, { recursive: true, force: true }).catch(() => {});
+        await removeNativesDirectory(prepared.nativesDirectory);
         if (!started) return;
         this.activeGames.delete(launchTargetId);
         onStatus({
@@ -474,7 +474,7 @@ class MinecraftLauncher {
       });
     } catch (error) {
       await gameLog?.close(`Unable to start Java: ${error.message}`);
-      await fs.rm(prepared.nativesDirectory, { recursive: true, force: true }).catch(() => {});
+      await removeNativesDirectory(prepared.nativesDirectory);
       const message = redactGameOutput(error.message, gameLogSecrets(account), {
         playerNames: account?.name ? [account.name] : []
       });
@@ -504,6 +504,24 @@ class MinecraftLauncher {
       logPath: gameLog?.filePath,
       logError: gameLog?.writeError ?? logError
     };
+  }
+}
+
+// Native libraries are extracted per launch into launcher-cache/natives/<uuid>.
+// Right after the game exits, Windows can still hold those DLLs open for a moment
+// (virus scan, shell thumbnail), so the first recursive delete fails. One short
+// retry covers that window; cleanup never changes the launch result, and a
+// directory that survives both attempts is left behind exactly as before.
+const NATIVES_CLEANUP_CODES = ['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'];
+const NATIVES_CLEANUP_RETRY_DELAY_MS = 250;
+
+async function removeNativesDirectory(directory) {
+  try {
+    await fs.rm(directory, { recursive: true, force: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT' || !NATIVES_CLEANUP_CODES.includes(error.code)) return;
+    await delay(NATIVES_CLEANUP_RETRY_DELAY_MS);
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
   }
 }
 

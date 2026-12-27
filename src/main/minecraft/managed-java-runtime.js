@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { findJavaExecutable, javaMajorVersion, javaRuntimeDetails, installedJavaExecutable, SUPPORTED_JAVA_MAJORS, awaitJavaOperation } = require('./java-runtime');
 const { DEFAULT_SEGMENT_CONCURRENCY, downloadFile, throwIfAborted } = require('./downloader');
 const { userAgent } = require('../../shared/build-info');
@@ -185,6 +186,22 @@ async function findJavaInDirectory(root, executableName) {
     }
   }
   return undefined;
+}
+
+// A failed Java install leaves an extraction of hundreds of megabytes beside the
+// JVM that usually survives it. Windows can hold the freshly written files open
+// for a moment, so deletion gets one retry before the directory is given up on;
+// the caller always ignores the outcome because cleanup never changes the result.
+const TRANSIENT_CLEANUP_CODES = ['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY'];
+
+async function removeTemporaryDirectory(directory) {
+  try {
+    await fs.rm(directory, { recursive: true, force: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT' || !TRANSIENT_CLEANUP_CODES.includes(error.code)) return;
+    await delay(100);
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 }
 
 class ManagedJavaRuntime {
@@ -419,7 +436,12 @@ class ManagedJavaRuntime {
       return path.join(finalRoot, relativeExecutable);
     } finally {
       if (archivePath) await fs.rm(archivePath, { force: true }).catch(() => {});
-      await fs.rm(temporaryRoot, { recursive: true, force: true }).catch(() => {});
+      // The archive and this directory sit next to the JVM that usually survives
+      // the install. When the download or deployment fails, a lock left by the
+      // antivirus or the Windows indexer would otherwise strand an extraction of
+      // hundreds of megabytes for the rest of this game directory's life, so
+      // cleanup gets one retry before it is given up on.
+      await removeTemporaryDirectory(temporaryRoot).catch(() => {});
     }
   }
 }

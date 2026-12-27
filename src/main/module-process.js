@@ -17,7 +17,7 @@ process.once('exit', () => {
     for (const pid of [child.pid, ...descendants]) {
       if (!Number.isSafeInteger(pid) || pid <= 0) continue;
       if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 2000 });
+        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: DEFAULT_TASKKILL_TIMEOUT_MS });
       } else {
         try { process.kill(-pid, 'SIGKILL'); }
         catch { try { process.kill(pid, 'SIGKILL'); } catch { /* Already exited. */ } }
