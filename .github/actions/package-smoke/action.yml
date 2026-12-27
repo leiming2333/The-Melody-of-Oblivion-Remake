@@ -38,24 +38,6 @@ runs:
         $previous = Join-Path "release/upgrade-fixtures/$env:SMOKE_TARGET" (Split-Path -Leaf $env:SMOKE_ARTIFACT)
         node scripts/verify-upgrade.cjs --target $env:SMOKE_TARGET --artifact $env:SMOKE_ARTIFACT --previous-artifact $previous --report "package-reports/upgrade-$env:SMOKE_TARGET.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Start a Linux secret service for safeStorage
-      if: runner.os == 'Linux' && inputs.emulated != 'true'
-      shell: bash
-      # safeStorage only reports a protected backend when a Secret Service is
-      # reachable. Without this the launcher falls back to basic_text, and the
-      # acceptance correctly refuses a package whose credentials are not
-      # encrypted with an OS key.
-      run: |
-        set -euo pipefail
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq --no-install-recommends gnome-keyring libsecret-1-0 dbus-x11 >/dev/null
-        eval "$(dbus-launch --sh-syntax)"
-        echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
-        echo "DBUS_SESSION_BUS_PID=$DBUS_SESSION_BUS_PID" >> "$GITHUB_ENV"
-        rm -rf "$HOME/.local/share/keyrings"
-        mkdir -p "$HOME/.local/share/keyrings"
-        echo 'melody-smoke' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-        gnome-keyring-daemon --start --components=secrets >/dev/null
     - name: Linux package and upgrade smoke
       if: runner.os == 'Linux' && inputs.emulated != 'true'
       shell: bash
@@ -63,16 +45,37 @@ runs:
         SMOKE_ARCH: ${{ inputs.arch }}
         SMOKE_TARGET: ${{ inputs.target }}
         SMOKE_ARTIFACT: ${{ inputs.artifact }}
+      # safeStorage only reports a protected backend when a Secret Service is
+      # reachable and its default collection is unlocked. Without a keyring the
+      # launcher correctly falls back to basic_text, and the acceptance refuses
+      # that package, so the keyring is started inside the same session that
+      # runs the smoke test.
       run: |
         set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends gnome-keyring libsecret-1-0 dbus-x11 >/dev/null
         artifact=$(realpath "$SMOKE_ARTIFACT")
         version=$(node -p 'require("./package.json").version')
         chmod +x "$artifact"
         mkdir -p package-smoke
         (cd package-smoke && "$artifact" --appimage-extract >/dev/null)
-        xvfb-run -a node scripts/verify-packaged.cjs --expected-arch "$SMOKE_ARCH" --expected-version "$version" --report "package-reports/smoke-$SMOKE_TARGET.json" --artifact "$artifact" package-smoke/squashfs-root/AppRun --no-sandbox
         previous="release/upgrade-fixtures/$SMOKE_TARGET/$(basename "$artifact")"
-        xvfb-run -a node scripts/verify-upgrade.cjs --target "$SMOKE_TARGET" --artifact "$artifact" --previous-artifact "$previous" --report "package-reports/upgrade-$SMOKE_TARGET.json"
+        export SMOKE_VERSION="$version" SMOKE_PREVIOUS="$previous"
+        dbus-run-session -- bash -euo pipefail -c '
+          # The daemon cannot take IPC_LOCK in containers; dropping the capability
+          # keeps it running instead of failing at startup.
+          sudo -n setcap -r /usr/bin/gnome-keyring-daemon 2>/dev/null || true
+          rm -rf "$HOME/.local/share/keyrings"
+          mkdir -p "$HOME/.local/share/keyrings"
+          printf "melody-smoke\n" | gnome-keyring-daemon --unlock --components=secrets --daemonize
+          gnome-keyring-daemon --start --components=secrets --daemonize
+          echo "secret service: $(pgrep -c gnome-keyring-daemon || true) daemon(s)"
+          xvfb-run -a node scripts/verify-packaged.cjs --expected-arch "$SMOKE_ARCH" \
+            --expected-version "$SMOKE_VERSION" --report "package-reports/smoke-$SMOKE_TARGET.json" \
+            --artifact "$SMOKE_ARTIFACT" package-smoke/squashfs-root/AppRun --no-sandbox
+          xvfb-run -a node scripts/verify-upgrade.cjs --target "$SMOKE_TARGET" --artifact "$SMOKE_ARTIFACT" \
+            --previous-artifact "$SMOKE_PREVIOUS" --report "package-reports/upgrade-$SMOKE_TARGET.json"
+        '
     - name: Register QEMU for 32-bit ARM
       if: runner.os == 'Linux' && inputs.emulated == 'true'
       uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
