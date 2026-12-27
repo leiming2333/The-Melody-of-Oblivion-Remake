@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
-const { execFile } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 const iconv = require('iconv-lite');
 const { commandLength, quoteArgument, prepareJavaArguments, encodeArgumentFile } = require('../src/main/minecraft/java-launch-arguments');
 
@@ -13,6 +13,28 @@ async function temporaryDirectory(t, prefix = 'melody-arguments-') {
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   return root;
 }
+
+// javac resolves -d and source paths through the Win32 ANSI APIs, so a Unicode
+// directory survives only when the active code page can represent those
+// characters. An English runner defaults to 437, where the same path collapses to
+// "??" and javac fails with "Invalid filename" — an environment limit rather than
+// a launcher defect. Probe it once so the native case skips with a reason.
+let ansiCodePage;
+function activeAnsiCodePage() {
+  if (ansiCodePage !== undefined) return ansiCodePage;
+  if (process.platform !== 'win32') return (ansiCodePage = null);
+  try {
+    const output = execFileSync('chcp.com', [], { encoding: 'latin1', windowsHide: true });
+    const match = /(\d{3,5})/.exec(output);
+    ansiCodePage = match ? Number(match[1]) : null;
+  } catch {
+    ansiCodePage = null;
+  }
+  return ansiCodePage;
+}
+
+// 936 = GBK, 65001 = UTF-8: the two code pages that can round-trip the probe name.
+const UNICODE_CAPABLE_CODE_PAGES = new Set([936, 54936, 65001]);
 
 test('short Windows commands and other platforms retain their original argument array', async () => {
   const args = ['-cp', '中文 路径.jar', 'Main'];
@@ -115,6 +137,10 @@ test('Java 8 reports remaining oversized non-classpath arguments clearly', async
 // The probe has no network, authentication, native libraries or game data.
 test('native Java executes Unicode long classpaths through both argfiles and Java 8 manifest JARs', {
   skip: process.platform !== 'win32' || !process.env.MELODY_JAVA_TEST_HOME
+    ? 'needs a native Windows JDK via MELODY_JAVA_TEST_HOME'
+    : !UNICODE_CAPABLE_CODE_PAGES.has(activeAnsiCodePage())
+      ? `the active code page ${activeAnsiCodePage()} cannot represent the Unicode probe path`
+      : false
 }, async (t) => {
   const run = promisify(execFile);
   const root = await temporaryDirectory(t, '旋律 Java 验收 ');

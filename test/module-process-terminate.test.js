@@ -71,17 +71,14 @@ test('a stalled tree killer cannot block disposal forever', { timeout: 15_000, .
   assert.equal(isClosed(), true, 'the worker finished once the bounded kill returned');
 });
 
-test('the bound applies to a killer that never answers', { timeout: 15_000 }, async () => {
-  // Simulate the stall without spawning taskkill: whether a real taskkill blocks
-  // depends on the host (it answers in milliseconds on CI for a bogus pid), so a
-  // wall-clock assertion on the real spawn measures the environment, not the
-  // timeout. This exercises settle() through the same public entry point.
+test('the fallback kill always runs, however quickly the killer answers', async () => {
+  // Only the shared entry point's contract is asserted here: whatever the host's
+  // taskkill does (CI answers in ~2ms, a developer box may stall), the injected
+  // fallback must fire exactly once so the tree is still killed. Timing is left
+  // to the bounded-wait cases above, which drive the timeout directly.
   const kills = [];
-  const started = Date.now();
-  const pending = terminateTree(4242, { timeoutMs: 120, kill: () => kills.push(4242) });
-  const elapsed = await pending.then(() => Date.now() - started);
-  assert.ok(elapsed < 5000, `settled in ${elapsed}ms; the wait must stay bounded`);
-  assert.deepEqual(kills, [4242], 'the fallback kill always runs');
+  await terminateTree(4242, { timeoutMs: 120, kill: (pid) => kills.push(pid) });
+  assert.deepEqual(kills, [4242], 'the fallback kill must run for a real target');
 });
 
 test('a fast killer that answers immediately disposes without waiting for the timeout', { timeout: 15_000, ...taskkillPathOnly }, async () => {
