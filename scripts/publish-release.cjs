@@ -71,11 +71,15 @@ async function publishRelease(directory, tag, repository, run = gh, {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository || '')) throw new Error('Invalid GitHub repository');
   await verifyManifest(directory, manifest);
   const { bundleFiles, patchFiles } = await verifyPublicationFiles(directory, manifest, trustedKeys);
-  const zipAssets = manifest.assets.filter(asset => asset.name.endsWith('.zip'));
   const zipFiles = ({ name }) => [name, `${name}.sha256`, `${name}.sig`, `${name}.sha256.sig`];
-  const wrapperFiles = new Set(zipAssets.filter(asset => asset.archiveOf).flatMap(zipFiles));
+  // Only the download wrappers (a .zip that repackages another target) are
+  // storage-only. macOS ships as a .zip natively, so selecting by extension
+  // would drop it from the GitHub release — the wrapper is the distinguishing
+  // field, not the suffix.
+  const wrapperAssets = manifest.assets.filter(asset => asset.archiveOf);
+  const wrapperFiles = new Set(wrapperAssets.flatMap(zipFiles));
   const previousGitHubFiles = bundleFiles.filter(name => !wrapperFiles.has(name));
-  const storageFiles = new Set([...zipAssets.flatMap(zipFiles), ...patchFiles]);
+  const storageFiles = new Set([...wrapperAssets.flatMap(zipFiles), ...patchFiles]);
   const files = bundleFiles.filter(name => !storageFiles.has(name));
   const taggedCommit = (await run(['api', `repos/${repository}/commits/${tag}`, '--jq', '.sha'])).trim();
   if (taggedCommit !== manifest.commit) throw new Error('Remote release tag does not point to the verified source commit');
