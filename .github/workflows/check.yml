@@ -52,11 +52,23 @@ jobs:
           java-version: '8'
           set-default: 'false'
       - name: Resolve the JDK homes required by the native Java test
-        shell: bash
+        shell: pwsh
+        # Node spawns these with Windows paths, so keep them native: cygpath -u
+        # rewrites C:\... to /c/..., which path.join turns into \c\... and spawn
+        # then reports as ENOENT. Fail loudly instead of letting the native Java
+        # case skip silently when a JDK home is missing.
         run: |
-          set -euo pipefail
-          echo "MELODY_JAVA_TEST_HOME=$(cygpath -u "$JAVA_HOME_21_X64")" >> "$GITHUB_ENV"
-          echo "MELODY_JAVA8_TEST_HOME=$(cygpath -u "$JAVA_HOME_8_X64")" >> "$GITHUB_ENV"
+          foreach ($pair in @(
+            @{ Name = 'MELODY_JAVA_TEST_HOME'; Value = $env:JAVA_HOME_21_X64 },
+            @{ Name = 'MELODY_JAVA8_TEST_HOME'; Value = $env:JAVA_HOME_8_X64 }
+          )) {
+            if (-not $pair.Value) { throw "$($pair.Name): the JDK home is not set" }
+            foreach ($tool in 'java.exe', 'javac.exe', 'jar.exe') {
+              $path = Join-Path $pair.Value "bin\$tool"
+              if (-not (Test-Path -LiteralPath $path)) { throw "$($pair.Name): $path is missing" }
+            }
+            "$($pair.Name)=$($pair.Value)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
       - name: Run the full test suite on Windows
         run: npm test
   website:
