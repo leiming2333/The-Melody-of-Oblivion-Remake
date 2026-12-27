@@ -244,10 +244,15 @@ test('GitHub publication omits download ZIPs and patches while retaining the com
   const trustedKeys = [{ publicKey, keyId: keyFingerprint(publicKey) }];
   await signDirectory(f.output, { tag: manifest.tag, privateKey, keys: trustedKeys });
   const zipFiles = name => [name, `${name}.sha256`, `${name}.sig`, `${name}.sha256.sig`];
-  const archiveFiles = manifest.assets.filter(asset => asset.name.endsWith('.zip')).flatMap(asset => zipFiles(asset.name));
+  // Only the download wrappers stay off GitHub: macOS ships as a .zip natively,
+  // so it must be published like the other native packages and only appear in
+  // the storage bundle as well.
+  const archiveFiles = manifest.assets.filter(asset => asset.archiveOf).flatMap(asset => zipFiles(asset.name));
   const macFiles = manifest.assets.filter(asset => asset.platform === 'darwin').flatMap(asset => zipFiles(asset.name));
-  assert.equal(archiveFiles.length, 32);
+  assert.equal(archiveFiles.length, 24);
   assert.equal(macFiles.length, 8);
+  // The macOS packages are uploaded to GitHub, so they are not part of `omitted`.
+  assert.ok(!archiveFiles.includes(macFiles[0]), 'macOS packages must not be treated as download wrappers');
   const patchFiles = [patchName, patchManifestName, `${patchManifestName}.sha256`].flatMap(name => [name, `${name}.sig`]);
   const omitted = [...archiveFiles, ...patchFiles];
   const fullBundle = (await fs.readdir(f.output)).sort();
