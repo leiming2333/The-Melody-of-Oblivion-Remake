@@ -47,10 +47,12 @@ README 已改为外链占位：
 `win.asarUnpack` 仍解包 `src/renderer/assets/app-icon.ico`。这次没有改动 Windows 图标链路，
 因为打包产物里它必须保持原有位置（见下方验证）。
 
-启动器运行时取图标的逻辑（`src/main/main.js` 按平台拼
-`../renderer/assets/app-icon.{ico,icns,png}`）**未改动**。这是因为启动器的「外观」模块
-清单虽指向 `assets/`，但实际加载路径仍走渲染目录；改这里会改变用户可见的图标来源，
-超出「只做移动代码 + 改引用」的范围，按要求留作遗留项核实。
+启动器运行时取图标的逻辑（`src/main/main.js` 按平台拼路径）原先读取
+`../renderer/assets/app-icon.{ico,icns,png}`，与去重后的单一来源不一致：PNG 已被删除，
+Linux 窗口运行时取不到图标。现已改为 Windows 取 `app-icon.ico`、macOS 取
+`app-icon.icns`、Linux 取仓库根 `assets/app-icon.png`，与 `build.linux.icon` 及启动
+资源清单口径统一；`test/main-lazy-services.test.js` 增加「图标路径必须真实存在」的断言，
+避免再次出现清单与运行时各说各话。
 
 ## 3. 背景图合并与规范化
 
@@ -144,10 +146,10 @@ src\renderer\assets\app-icon.icns
 
 ## 6. 疑似问题清单（按要求只记录，不修复）
 
-1. **`appearance` 模块清单与运行时图标路径不一致（既有问题）**：清单登记
-   `assets/app-icon.png`，但 `src/main/main.js` 按平台实际加载
-   `src/renderer/assets/app-icon.{ico,icns,png}`。清单能拦住的只是「共用图标缺失」，
-   拦不住运行时真正要读的 PNG 缺失。阶段 1 未改运行时，建议在阶段 2/3 一并处理。
+1. **`appearance` 模块清单与运行时图标路径不一致（已修复）**：清单登记
+   `assets/app-icon.png`，而 `src/main/main.js` 曾按平台实际加载
+   `src/renderer/assets/app-icon.{ico,icns,png}`。已把 Linux 运行时改为读取
+   `assets/app-icon.png` 并补上存在性测试，见上文第 2 节。
 
 2. **7-Zip / electron-builder 无法在含中文的仓库路径下写包（环境问题）**：构建在
    `release\build\windows-x64\melody-of-oblivion-launcher-2.4.0-x64.nsis.7z` 处报

@@ -150,6 +150,12 @@ test('main creates a window with all IPC registered before loading business serv
       requestSingleInstanceLock: () => true, isPackaged: isWindows });
     const expectedIcon = 'app-icon.' + (process.platform === 'win32' ? 'ico' : process.platform === 'darwin' ? 'icns' : 'png');
     const shouldReapplyIcon = process.platform !== 'darwin';
+    // The window icon must be a file that actually ships: the shared PNG lives in
+    // assets/, not beside the renderer, so a path-only assertion would miss it.
+    const assertIconShips = (icon) => {
+      assert.ok(icon.endsWith(expectedIcon), icon);
+      assert.equal(require('node:fs').existsSync(icon), true, 'missing window icon ' + icon);
+    };
     let created = false;
     const iconUpdates = [];
     const taskbarUpdates = [];
@@ -160,9 +166,9 @@ test('main creates a window with all IPC registered before loading business serv
         this.webContents.getURL = () => '';
         this.webContents.setWindowOpenHandler = () => {};
         created = true;
-        assert.ok(options.icon.endsWith(expectedIcon));
+        assertIconShips(options.icon);
         assert.equal(processAppId, isWindows ? appId : undefined);
-        this.setIcon = (icon) => iconUpdates.push(icon);
+        this.setIcon = (icon) => { assertIconShips(icon); iconUpdates.push(icon); };
         this.setAppDetails = (details) => taskbarUpdates.push(['details', details]);
         this.setSkipTaskbar = (skip) => taskbarUpdates.push(['skip', skip]);
         this.show = () => { taskbarUpdates.push(['show']); this.emit('show'); };

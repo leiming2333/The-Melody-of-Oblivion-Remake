@@ -44,6 +44,28 @@ test('package verification rejects failed and stalled binaries', async t => {
   await assert.rejects(verify(process.execPath, [stalled], { timeoutMs: 500 }), /timed out/);
 });
 
+test('a timed-out launcher is killed outright so the CI step cannot hang', { skip: process.platform === 'win32' }, async t => {
+  // Electron can ignore SIGTERM while shutting down. A survivor keeps the
+  // inherited stdout pipe open and the step then waits for the job timeout.
+  const stubborn = await script(t, `
+    process.on('SIGTERM', () => {});
+    process.stdout.write('launcher never became ready\\n');
+    setInterval(() => {}, 1000);`);
+  const started = Date.now();
+  await assert.rejects(verify(process.execPath, [stubborn], { timeoutMs: 500 }), (error) => {
+    assert.match(error.message, /timed out/);
+    assert.match(error.message, /launcher never became ready/);
+    return true;
+  });
+  // Rejected immediately after the deadline instead of waiting for the child.
+  assert.ok(Date.now() - started < 15000, 'timeout must not wait for the survivor');
+  // Give the process table a moment to drop the killed child.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const survivors = require('node:child_process').execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' })
+    .split('\n').filter((line) => line.includes('melody-smoke-fixture') && line.includes('stubborn'));
+  assert.deepEqual(survivors, []);
+});
+
 test('package verification checks the requested artifact architecture when the host can run another architecture', async t => {
   const reportedArch = process.arch === 'ia32' ? 'x64' : 'ia32';
   const binary = await script(t, `require('fs').writeFileSync(process.env.MELODY_SMOKE_RESULT,
