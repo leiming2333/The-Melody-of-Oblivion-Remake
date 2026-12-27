@@ -13,15 +13,15 @@ const targets = ['Windows-x64', 'Windows-ia32', 'Windows-arm64', 'macOS-arm64', 
   'Linux-x64', 'Linux-arm64', 'Linux-armv7l'];
 
 function releaseAsset(target, overrides = {}, extension = '.zip') {
-  const name = `The-Melody-of-Oblivion-Remake-${target}${extension}`;
+  const name = `MelodyLauncherRecreation-${target}${extension}`;
   return { name, size: 1048576, digest: `sha256:${'a'.repeat(64)}`,
-    browser_download_url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${tag}/${name}`,
+    browser_download_url: `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${tag}/${name}`,
     object_storage_download_url: `https://downloads.melodyoblivion.xyz/releases/${tag}/${name}`,
     object_storage_verified: true, ...overrides };
 }
 
 function githubUrl(asset) {
-  return `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${tag}/${asset.name}`;
+  return `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${tag}/${asset.name}`;
 }
 
 async function harness({ release = { tag_name: tag, assets: targets.map(target => releaseAsset(target)) },

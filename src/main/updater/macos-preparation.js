@@ -103,7 +103,7 @@ async function prepareMacUpdate({ record, fileSystem, runCommand, arch, signal }
   await assertBundleLinks(fileSystem, bundle, bundle, signal);
   const { stdout } = await runCommand('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(bundle, 'Contents', 'Info.plist')], { signal });
   const info = JSON.parse(stdout);
-  if (info.CFBundleIdentifier !== 'com.melodyofoblivion.launcher'
+  if (info.CFBundleIdentifier !== 'com.melodymanrecreation.launcher'
     || String(info.CFBundleShortVersionString) !== record.toVersion
     || typeof info.CFBundleExecutable !== 'string'
     || !info.CFBundleExecutable || /[\\/]/.test(info.CFBundleExecutable)) throw new Error('更新应用标识或版本不匹配');

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const download = require('../api/download');
 
-async function request(source, asset = 'The-Melody-of-Oblivion-Remake-v1.5.1-Windows-x64.exe', tag = 'v1.5.1') {
+async function request(source, asset = 'MelodyLauncherRecreation-v1.5.1-Windows-x64.exe', tag = 'v1.5.1') {
   const result = {};
   await download({ query: { tag, asset, source } }, {
     setHeader() {},
@@ -29,13 +29,13 @@ test('website downloads use the selected mirror and preserve official fallback',
 });
 
 test('versionless assets work while invalid tags and mismatched legacy versions are rejected', async () => {
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-Windows-x64.exe')).code, 302);
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-Linux-x64.AppImage')).code, 302);
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-Windows-x64.zip')).code, 302);
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-Linux-armv7l.zip')).code, 302);
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-macOS-arm64.zip')).code, 302);
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-Linux-ia32.zip')).code, 400);
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-Windows-x64.exe', '../bad')).code, 400);
-  assert.equal((await request(undefined, '../The-Melody-of-Oblivion-Remake-Windows-x64.exe')).code, 400);
-  assert.equal((await request(undefined, 'The-Melody-of-Oblivion-Remake-v1.5.2-Windows-x64.exe')).code, 400);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-Windows-x64.exe')).code, 302);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-Linux-x64.AppImage')).code, 302);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-Windows-x64.zip')).code, 302);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-Linux-armv7l.zip')).code, 302);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-macOS-arm64.zip')).code, 302);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-Linux-ia32.zip')).code, 400);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-Windows-x64.exe', '../bad')).code, 400);
+  assert.equal((await request(undefined, '../MelodyLauncherRecreation-Windows-x64.exe')).code, 400);
+  assert.equal((await request(undefined, 'MelodyLauncherRecreation-v1.5.2-Windows-x64.exe')).code, 400);
 });

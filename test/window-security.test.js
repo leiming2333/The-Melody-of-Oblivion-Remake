@@ -31,19 +31,19 @@ function fixture() {
 
 test('new windows are always denied and only allowlisted HTTPS links reach the browser', async () => {
   const f = fixture();
-  assert.deepEqual(f.open('https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases'), { action: 'deny' });
+  assert.deepEqual(f.open('https://github.com/leiming2333/MelodyLauncherRecreation/releases'), { action: 'deny' });
   assert.deepEqual(f.open('https://evil.example/phishing'), { action: 'deny' });
   assert.deepEqual(f.open('file:///Windows/System32/cmd.exe'), { action: 'deny' });
   assert.deepEqual(f.open('javascript:alert(1)'), { action: 'deny' });
   await Promise.resolve();
-  assert.deepEqual(f.opened, ['https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases']);
+  assert.deepEqual(f.opened, ['https://github.com/leiming2333/MelodyLauncherRecreation/releases']);
 });
 
 test('the owned document may stay loaded but navigation and redirects away are cancelled', async () => {
   const f = fixture();
   assert.equal(f.navigate('will-navigate', f.rendererUrl).defaultPrevented, false);
   for (const eventName of ['will-navigate', 'will-redirect']) {
-    assert.equal(f.navigate(eventName, 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake').defaultPrevented, true);
+    assert.equal(f.navigate(eventName, 'https://github.com/leiming2333/MelodyLauncherRecreation').defaultPrevented, true);
     assert.equal(f.navigate(eventName, 'https://evil.example/').defaultPrevented, true);
     assert.equal(f.navigate(eventName, 'file:///evil/index.html').defaultPrevented, true);
   }
@@ -51,8 +51,8 @@ test('the owned document may stay loaded but navigation and redirects away are c
   assert.equal(webview.defaultPrevented, true);
   await Promise.resolve();
   assert.deepEqual(f.opened, [
-    'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake',
-    'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake'
+    'https://github.com/leiming2333/MelodyLauncherRecreation',
+    'https://github.com/leiming2333/MelodyLauncherRecreation'
   ]);
 });
 

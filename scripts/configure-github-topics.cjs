@@ -21,7 +21,7 @@ const DESIRED_TOPICS = Object.freeze([
   'modpack',
   'launcher'
 ]);
-const DEFAULT_REPOSITORY = 'leiming2333/The-Melody-of-Oblivion-Remake';
+const DEFAULT_REPOSITORY = 'leiming2333/MelodyLauncherRecreation';
 const API_BASE = 'https://api.github.com';
 const BASE_HEADERS = Object.freeze({
   Accept: 'application/vnd.github+json',

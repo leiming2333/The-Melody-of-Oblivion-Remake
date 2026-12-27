@@ -4,20 +4,20 @@ const { readDownloadConfig } = require('./download-config');
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const ACTION = 'download';
 const ASSETS = new Set([
-  'The-Melody-of-Oblivion-Remake-Windows-x64.zip',
-  'The-Melody-of-Oblivion-Remake-Windows-ia32.zip',
-  'The-Melody-of-Oblivion-Remake-Windows-arm64.zip',
-  'The-Melody-of-Oblivion-Remake-Linux-x64.zip',
-  'The-Melody-of-Oblivion-Remake-Linux-arm64.zip',
-  'The-Melody-of-Oblivion-Remake-Linux-armv7l.zip',
-  'The-Melody-of-Oblivion-Remake-macOS-x64.zip',
-  'The-Melody-of-Oblivion-Remake-macOS-arm64.zip',
-  'The-Melody-of-Oblivion-Remake-Windows-x64.exe',
-  'The-Melody-of-Oblivion-Remake-Windows-ia32.exe',
-  'The-Melody-of-Oblivion-Remake-Windows-arm64.exe',
-  'The-Melody-of-Oblivion-Remake-Linux-x64.AppImage',
-  'The-Melody-of-Oblivion-Remake-Linux-arm64.AppImage',
-  'The-Melody-of-Oblivion-Remake-Linux-armv7l.AppImage'
+  'MelodyLauncherRecreation-Windows-x64.zip',
+  'MelodyLauncherRecreation-Windows-ia32.zip',
+  'MelodyLauncherRecreation-Windows-arm64.zip',
+  'MelodyLauncherRecreation-Linux-x64.zip',
+  'MelodyLauncherRecreation-Linux-arm64.zip',
+  'MelodyLauncherRecreation-Linux-armv7l.zip',
+  'MelodyLauncherRecreation-macOS-x64.zip',
+  'MelodyLauncherRecreation-macOS-arm64.zip',
+  'MelodyLauncherRecreation-Windows-x64.exe',
+  'MelodyLauncherRecreation-Windows-ia32.exe',
+  'MelodyLauncherRecreation-Windows-arm64.exe',
+  'MelodyLauncherRecreation-Linux-x64.AppImage',
+  'MelodyLauncherRecreation-Linux-arm64.AppImage',
+  'MelodyLauncherRecreation-Linux-armv7l.AppImage'
 ]);
 
 function allowedOrigin(request, config) {

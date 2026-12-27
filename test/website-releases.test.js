@@ -18,7 +18,7 @@ test('release notes endpoint returns and caches the latest five releases', async
   t.after(() => { globalThis.fetch = originalFetch; });
   const data = Array.from({ length: 6 }, (_, index) => ({ tag_name: `v1.0.${index}` }));
   globalThis.fetch = async (url, options) => {
-    assert.equal(url, 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases?per_page=5');
+    assert.equal(url, 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases?per_page=5');
     assert.equal(options.headers['User-Agent'], 'melody-of-oblivion-website');
     return { ok: true, json: async () => data };
   };

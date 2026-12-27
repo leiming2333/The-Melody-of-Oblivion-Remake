@@ -18,7 +18,7 @@ function response() {
 
 test('Setup and ZIP download routes preserve the exact versioned asset name', () => {
   for (const name of ['Windows-Setup-x64.exe', 'Windows-x64.zip']) {
-    const asset = `The-Melody-of-Oblivion-Remake-v1.5.3-${name}`;
+    const asset = `MelodyLauncherRecreation-v1.5.3-${name}`;
     const res = response();
     download({ query: { tag: 'v1.5.3', asset } }, res);
     assert.equal(res.code, 302);
@@ -27,11 +27,11 @@ test('Setup and ZIP download routes preserve the exact versioned asset name', ()
 });
 
 test('download endpoint redirects only a matching release asset', () => {
-  const asset = 'The-Melody-of-Oblivion-Remake-v1.5.2-Windows-x64.exe';
+  const asset = 'MelodyLauncherRecreation-v1.5.2-Windows-x64.exe';
   const valid = response();
   download({ query: { tag: 'v1.5.2', asset } }, valid);
   assert.equal(valid.code, 302);
-  assert.equal(valid.destination, `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v1.5.2/${asset}`);
+  assert.equal(valid.destination, `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v1.5.2/${asset}`);
   assert.equal(valid.headers['Cache-Control'], 'public, max-age=300');
 
   for (const query of [
@@ -52,7 +52,7 @@ test('release endpoint returns public metadata and reports upstream failure', as
   t.after(() => { globalThis.fetch = originalFetch; });
   const release = { tag_name: 'v1.5.2', assets: [] };
   globalThis.fetch = async (url) => {
-    assert.equal(url, 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest');
+    assert.equal(url, 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest');
     return { ok: true, json: async () => release };
   };
   const success = response();
@@ -70,8 +70,8 @@ test('release endpoint reads existing SHA-256 sidecars when asset digests are ab
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   const asset = {
-    name: 'The-Melody-of-Oblivion-Remake-Windows-x64.exe',
-    browser_download_url: 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v1.6.0/launcher.exe'
+    name: 'MelodyLauncherRecreation-Windows-x64.exe',
+    browser_download_url: 'https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v1.6.0/launcher.exe'
   };
   const sidecar = {
     name: `${asset.name}.sha256`,
@@ -79,7 +79,7 @@ test('release endpoint reads existing SHA-256 sidecars when asset digests are ab
   };
   const release = { tag_name: 'v1.6.0', assets: [asset, sidecar] };
   globalThis.fetch = async (url) => {
-    if (url === 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest') {
+    if (url === 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest') {
       return { ok: true, json: async () => release };
     }
     assert.equal(url, sidecar.browser_download_url);

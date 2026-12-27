@@ -1,6 +1,6 @@
 {
-  "name": "melody-of-oblivion-launcher",
-  "version": "2.6.0",
+  "name": "melody-launcher-recreation",
+  "version": "2.7.0",
   "description": "我的世界忘却的旋律启动器",
   "author": {
     "name": "leiming2333",
@@ -36,8 +36,8 @@
     "npm": ">=11 <12"
   },
   "build": {
-    "appId": "com.melodyofoblivion.launcher",
-    "productName": "Melody of Oblivion Launcher",
+    "appId": "com.melodymanrecreation.launcher",
+    "productName": "MelodyLauncherRecreation",
     "asar": true,
     "asarUnpack": [
       "node_modules/binpatch/**"
@@ -49,7 +49,7 @@
     "publish": {
       "provider": "github",
       "owner": "leiming2333",
-      "repo": "The-Melody-of-Oblivion-Remake"
+      "repo": "MelodyLauncherRecreation"
     },
     "files": [
       "src/**/*",
@@ -64,18 +64,18 @@
       "asarUnpack": [
         "src/renderer/assets/app-icon.ico"
       ],
-      "artifactName": "The-Melody-of-Oblivion-Remake-Windows-${arch}.${ext}",
+      "artifactName": "MelodyLauncherRecreation-Windows-${arch}.${ext}",
       "target": [
         "portable"
       ]
     },
     "portable": {
-      "artifactName": "The-Melody-of-Oblivion-Remake-Windows-${arch}.${ext}",
+      "artifactName": "MelodyLauncherRecreation-Windows-${arch}.${ext}",
       "useZip": false
     },
     "linux": {
       "icon": "assets/app-icon.png",
-      "artifactName": "The-Melody-of-Oblivion-Remake-Linux-${arch}.${ext}",
+      "artifactName": "MelodyLauncherRecreation-Linux-${arch}.${ext}",
       "target": [
         "AppImage"
       ]
@@ -86,7 +86,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "icon": "src/renderer/assets/app-icon.icns",
-      "artifactName": "The-Melody-of-Oblivion-Remake-macOS-${arch}.${ext}",
+      "artifactName": "MelodyLauncherRecreation-macOS-${arch}.${ext}",
       "target": [
         "zip"
       ]

@@ -42,7 +42,7 @@ async function fixture(t, { delta = false, trust = true } = {}) {
   const release = { tag_name: tag, assets: [] };
   const signatures = new Map();
   for (const [name, bytes] of contents) {
-    const url = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${tag}/${name}`;
+    const url = `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${tag}/${name}`;
     release.assets.push({ name, size: bytes.length, digest: `sha256:${digest(bytes)}`, browser_download_url: url });
     const text = JSON.stringify(signAsset({ tag, name, size: bytes.length, sha256: digest(bytes) }, pair.privateKey));
     signatures.set(`${name}.sig`, text);
@@ -189,7 +189,7 @@ async function mirroredMacFixture(t, { blob = false, r2Signature = true, r2Packa
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'melody-mac-mirror-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const contents = Buffer.from('official macOS release zip');
-  const name = 'The-Melody-of-Oblivion-Remake-macOS-arm64.zip';
+  const name = 'MelodyLauncherRecreation-macOS-arm64.zip';
   const pathname = `/releases/${tag}/${name}`;
   const r2Url = `https://downloads.melodyoblivion.xyz${pathname}`;
   const blobUrl = `https://mirror.public.blob.vercel-storage.com${pathname}`;

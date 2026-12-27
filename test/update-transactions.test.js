@@ -211,7 +211,7 @@ test('macOS prepares one validated bundle with ditto and preserves local data', 
       await fs.mkdir(path.join(args[3], 'New Launcher.app', 'Contents', 'MacOS'), { recursive: true });
       await fs.writeFile(path.join(args[3], 'New Launcher.app', 'Contents', 'MacOS', 'Launcher'), macho());
     }
-    return { stdout: command.endsWith('plutil') ? JSON.stringify({ CFBundleIdentifier: 'com.melodyofoblivion.launcher', CFBundleShortVersionString: '2.0.0', CFBundleExecutable: 'Launcher' }) : 'x86_64 arm64' };
+    return { stdout: command.endsWith('plutil') ? JSON.stringify({ CFBundleIdentifier: 'com.melodymanrecreation.launcher', CFBundleShortVersionString: '2.0.0', CFBundleExecutable: 'Launcher' }) : 'x86_64 arm64' };
   };
   manager.startHelper = async ({ record }) => { assert.equal(path.dirname(record.sourcePath), record.stagingRoot); return fakeChild(); };
   await manager.check();
@@ -256,7 +256,7 @@ test('macOS rejects wrong bundle identity and architecture before helper handoff
   assert.equal(helper, false);
   const record = manager.transaction;
   manager.runCommand = async (command) => ({ stdout: command.endsWith('plutil')
-    ? JSON.stringify({ CFBundleIdentifier: 'com.melodyofoblivion.launcher', CFBundleShortVersionString: '2.0.0', CFBundleExecutable: 'Launcher' }) : 'arm64' });
+    ? JSON.stringify({ CFBundleIdentifier: 'com.melodymanrecreation.launcher', CFBundleShortVersionString: '2.0.0', CFBundleExecutable: 'Launcher' }) : 'arm64' });
   await fs.mkdir(path.join(record.stagingRoot, 'New.app', 'Contents', 'MacOS'), { recursive: true });
   await fs.writeFile(path.join(record.stagingRoot, 'New.app', 'Contents', 'MacOS', 'Launcher'), macho(0x0100000c));
   await assert.rejects(prepareMacUpdate({ record, fileSystem: fs, runCommand: manager.runCommand, arch: 'x64' }), /架构不匹配/);

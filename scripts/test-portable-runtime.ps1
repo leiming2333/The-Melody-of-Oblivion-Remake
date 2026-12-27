@@ -1,5 +1,5 @@
 param(
-  [string]$Executable = 'release/build/windows-x64/The-Melody-of-Oblivion-Remake-Windows-x64.exe',
+  [string]$Executable = 'release/build/windows-x64/MelodyLauncherRecreation-Windows-x64.exe',
   [ValidateSet('x64', 'ia32', 'arm64')][string]$ExpectedArch = 'x64'
 )
 $ErrorActionPreference = 'Stop'

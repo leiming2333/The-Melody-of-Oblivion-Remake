@@ -18,7 +18,7 @@ function newerVersion(left, right) {
 
 export async function syncRelease(assetDirectory, tag, metadataPath, {
   token = process.env.BLOB_READ_WRITE_TOKEN,
-  repository = process.env.GITHUB_REPOSITORY || 'leiming2333/The-Melody-of-Oblivion-Remake',
+  repository = process.env.GITHUB_REPOSITORY || 'leiming2333/MelodyLauncherRecreation',
   putBlob = put, listBlobs = list, fetchUrl = fetch, trustedKeys
 } = {}) {
   if (!token) throw new Error('BLOB_READ_WRITE_TOKEN is required to sync a GitHub Release.');

@@ -13,6 +13,6 @@
 
 ## 提交前确认
 
-- [ ] 已阅读 [贡献指南](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/blob/main/CONTRIBUTING.md)，改动集中在本 PR 描述的问题。
+- [ ] 已阅读 [贡献指南](https://github.com/leiming2333/MelodyLauncherRecreation/blob/main/CONTRIBUTING.md)，改动集中在本 PR 描述的问题。
 - [ ] 已记录验证结果和仍需验证的内容；行为变更已补充相关测试或说明原因。
 - [ ] 已检查 diff，没有提交令牌、个人数据、日志或生成的安装包。

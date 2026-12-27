@@ -164,7 +164,7 @@ jobs:
             directory="previous-release/$previous"
             r2_base="${R2_PUBLIC_BASE_URL:-https://downloads.melodyoblivion.xyz}"
             blob_base="https://4rgpxcwwpeiy2uij.public.blob.vercel-storage.com"
-            jq -r '.assets[] | select(.name | test("^The-Melody-of-Oblivion-Remake-macOS-(x64|arm64)[.]zip$"))
+            jq -r '.assets[] | select(.name | test("^MelodyLauncherRecreation-macOS-(x64|arm64)[.]zip$"))
               | select(.sha256 | test("^[a-f0-9]{64}$")) | [.name, .sha256, .size] | @tsv' "$directory/release-manifest.json" \
               | while IFS=$'\t' read -r name checksum size; do
                   file="$directory/$name"

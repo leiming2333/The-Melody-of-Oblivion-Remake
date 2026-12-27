@@ -6,10 +6,10 @@ const { pipeline } = require('node:stream/promises');
 
 const WEBSITE_ORIGIN = 'https://melodyoblivion.xyz';
 const WEBSITE_RELEASE_URL = `${WEBSITE_ORIGIN}/api/latest-release`;
-const LATEST_RELEASE_URL = 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest';
+const LATEST_RELEASE_URL = 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest';
 const OBJECT_STORAGE_ORIGIN = 'https://downloads.melodyoblivion.xyz';
 const PLATFORM_KEYWORDS = Object.freeze({ win32: 'Windows', darwin: 'macOS', linux: 'Linux' });
-const USER_AGENT = 'melody-of-oblivion-launcher-updater';
+const USER_AGENT = 'melody-launcher-recreation-updater';
 const MIRRORED_PACKAGE_SOURCES = Symbol('mirrored-package-sources');
 
 // R2、Blob、GitHub 镜像和官方源通过小流量测速选路，失败后保留其他候选。

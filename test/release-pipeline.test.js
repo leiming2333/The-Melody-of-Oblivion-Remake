@@ -319,7 +319,7 @@ test('Blob synchronizes every verified release package before changing latest', 
   const metadataPath = path.join(f.output, 'release.json');
   await fs.writeFile(metadataPath, JSON.stringify({ tagName: `v${version}`, name: 'test' }));
   const blobs = new Map();
-  blobs.set('releases/v0.0.1/The-Melody-of-Oblivion-Remake-Windows-x64.exe', Buffer.from('old tag'));
+  blobs.set('releases/v0.0.1/MelodyLauncherRecreation-Windows-x64.exe', Buffer.from('old tag'));
   const deleted = [];
   const puts = [];
   let fail = true;
@@ -354,7 +354,7 @@ test('Blob synchronizes every verified release package before changing latest', 
   assert.deepEqual(JSON.parse(blobs.get(`releases/v${version}/manifest.json`)), manifest);
   assert.deepEqual([...blobs.keys()].filter(key => key.startsWith(`releases/v${version}/`) && /\.(?:exe|zip|AppImage)$/.test(key)).sort(),
     names.map(name => `releases/v${version}/${name}`).sort());
-  assert.deepEqual(blobs.get('releases/v0.0.1/The-Melody-of-Oblivion-Remake-Windows-x64.exe'), Buffer.from('old tag'));
+  assert.deepEqual(blobs.get('releases/v0.0.1/MelodyLauncherRecreation-Windows-x64.exe'), Buffer.from('old tag'));
   blobs.set('releases/latest.json', Buffer.from(JSON.stringify({ tag_name: 'v999.0.0' })));
   assert.equal((await syncRelease(f.output, `v${version}`, metadataPath, options)).latestUpdated, false);
   assert.equal(puts.filter(put => put.pathname.endsWith('/manifest.json')).length, 1,

@@ -75,7 +75,7 @@ const sourceSelectionMethods = {
     const existing = pickAsset(release.assets, this.platform, this.arch);
     if (existing && !existing.storage_only) return release;
 
-    const name = `The-Melody-of-Oblivion-Remake-macOS-${this.arch}.zip`;
+    const name = `MelodyLauncherRecreation-macOS-${this.arch}.zip`;
     const assets = release.assets.filter(asset => asset?.name !== name);
     const fallback = { ...release, assets };
     if (!this.trustedKeys.length) return fallback;
@@ -255,7 +255,7 @@ const sourceSelectionMethods = {
     const githubUrl = blob || objectStorage || protectedCdn
       ? isGithubUrl(githubDownloadUrl)
         ? githubDownloadUrl
-        : `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`
+        : `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`
       : assetUrl;
     if (objectStorage) {
       return [

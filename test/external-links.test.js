@@ -7,7 +7,7 @@ test('launcher help, official mod pages, and account links use approved HTTPS ho
     'https://bmclapi2.bangbang93.com/', 'https://mcimirror.top/',
     'https://space.bilibili.com/126269449',
     'https://www.curseforge.com/projects/123/files/456',
-    'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases',
+    'https://github.com/leiming2333/MelodyLauncherRecreation/releases',
     'https://www.microsoft.com/link', 'https://aka.ms/AppRegInfo',
     'https://littleskin.cn/auth/register'
   ]) assert.equal(externalLinkTarget(url), url);
@@ -62,9 +62,9 @@ test('opening a permitted browser link preserves operating system errors', async
 
 test('update notifications build the canonical release page and ignore mirrored metadata URLs', () => {
   assert.equal(releasePageTarget('2.5.0'),
-    'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v2.5.0');
+    'https://github.com/leiming2333/MelodyLauncherRecreation/releases/tag/v2.5.0');
   assert.equal(releasePageTarget('v2.5.0'),
-    'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/tag/v2.5.0');
+    'https://github.com/leiming2333/MelodyLauncherRecreation/releases/tag/v2.5.0');
   for (const value of ['../../evil', '2.5.0/../../evil', '2.5.0?x=1', '', null, 'not-a-version']) {
     assert.equal(releasePageTarget(value), null, String(value));
   }

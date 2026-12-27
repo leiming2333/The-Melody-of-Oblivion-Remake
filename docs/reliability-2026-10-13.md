@@ -27,10 +27,10 @@
 
 ## Windows 验证产物
 
-- 路径：`release-reliability/The-Melody-of-Oblivion-Remake-Windows-x64.exe`
+- 路径：`release-reliability/MelodyLauncherRecreation-Windows-x64.exe`
 - 大小：94,686,828 字节。
 - SHA-256：`0d976a0ffe8931d12ebec5389de2fc4dfb9d4e9fa9872f44817ef26fad11918e`。
-- 命令：`node scripts/verify-packaged.cjs --expected-arch x64 release-reliability/The-Melody-of-Oblivion-Remake-Windows-x64.exe`。
+- 命令：`node scripts/verify-packaged.cjs --expected-arch x64 release-reliability/MelodyLauncherRecreation-Windows-x64.exe`。
 
 产物保留在本地忽略目录中，版本仍为 1.6.5。
 

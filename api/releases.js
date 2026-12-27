@@ -1,4 +1,4 @@
-const RELEASES_API = 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases?per_page=5';
+const RELEASES_API = 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases?per_page=5';
 
 module.exports = async function releases(_request, response) {
   try {

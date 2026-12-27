@@ -28,7 +28,7 @@ test('latest release API falls back to GitHub before Blob has been populated', a
 
   const release = { tag_name: 'v1.6.1', assets: [] };
   globalThis.fetch = async (url) => {
-    assert.equal(url, 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest');
+    assert.equal(url, 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest');
     return { ok: true, json: async () => release };
   };
   const result = response();
@@ -40,8 +40,8 @@ test('latest release API falls back to GitHub before Blob has been populated', a
 });
 
 const asset = {
-  name: 'The-Melody-of-Oblivion-Remake-Windows-x64.exe',
-  browser_download_url: 'https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v1.6.5/launcher.exe',
+  name: 'MelodyLauncherRecreation-Windows-x64.exe',
+  browser_download_url: 'https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v1.6.5/launcher.exe',
   size: 100,
   digest: `sha256:${'a'.repeat(64)}`
 };
@@ -49,7 +49,7 @@ const asset = {
 function releaseHandler(github, blob, { githubAvailable = true } = {}) {
   return createLatestReleaseHandler({
     fetchImpl: async (url) => {
-      assert.equal(url, 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest');
+      assert.equal(url, 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest');
       return { ok: githubAvailable, json: async () => structuredClone(github) };
     },
     readBlobRelease: async () => blob
@@ -81,9 +81,9 @@ test('matching Blob assets keep fast download URLs and official metadata', async
 
 test('Windows-only Blob metadata preserves GitHub downloads for macOS and Linux', async () => {
   const otherAssets = ['macOS-arm64.zip', 'Linux-x64.AppImage'].map((suffix) => {
-    const name = `The-Melody-of-Oblivion-Remake-${suffix}`;
+    const name = `MelodyLauncherRecreation-${suffix}`;
     return { ...asset, name,
-      browser_download_url: `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v1.6.5/${name}` };
+      browser_download_url: `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v1.6.5/${name}` };
   });
   const github = { tag_name: 'v1.6.5', assets: [asset, ...otherAssets] };
   const blobAsset = { ...asset,
@@ -161,9 +161,9 @@ test('GitHub failure does not advertise a Blob manifest with unknown freshness',
 test('verified Blob direct URLs cover all eight platforms without adding Worker URLs', async () => {
   const names = ['Windows-x64.exe', 'Windows-ia32.exe', 'Windows-arm64.exe',
     'Linux-x64.AppImage', 'Linux-arm64.AppImage', 'Linux-armv7l.AppImage',
-    'macOS-x64.zip', 'macOS-arm64.zip'].map(suffix => `The-Melody-of-Oblivion-Remake-${suffix}`);
+    'macOS-x64.zip', 'macOS-arm64.zip'].map(suffix => `MelodyLauncherRecreation-${suffix}`);
   const packages = names.map(name => ({ ...asset, name, browser_download_url:
-    `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/v1.6.5/${name}` }));
+    `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/v1.6.5/${name}` }));
   const sidecar = { name: `${names[0]}.sha256`, size: 80 };
   const github = { tag_name: 'v1.6.5', body: 'official release notes', assets: [...packages, sidecar] };
   const blobAssets = packages.map(item => ({ ...item,
@@ -275,7 +275,7 @@ const archiveName = asset.name.replace(/\.exe$/, '.zip');
 const archiveDigest = `sha256:${'b'.repeat(64)}`;
 const mirrorBase = 'https://downloads.example.test';
 const mirrorPath = `/releases/${archiveTag}/${archiveName}`;
-const manifestUrl = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${archiveTag}/release-manifest.json`;
+const manifestUrl = `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${archiveTag}/release-manifest.json`;
 const blobArchive = { name: archiveName, size: 200, digest: archiveDigest,
   browser_download_url: `https://fixture.public.blob.vercel-storage.com${mirrorPath}` };
 const r2Archive = { name: archiveName, size: 200, digest: archiveDigest,
@@ -315,7 +315,7 @@ async function archiveRelease({ blob, storage, mirrorTag = archiveTag, useSignat
       requests.push(url);
       if (url === manifestUrl) return new Response(alterManifest ? alterManifest(manifestText) : manifestText);
       if (url === `${manifestUrl}.sig`) return new Response(signatureText);
-      assert.equal(url, 'https://api.github.com/repos/leiming2333/The-Melody-of-Oblivion-Remake/releases/latest');
+      assert.equal(url, 'https://api.github.com/repos/leiming2333/MelodyLauncherRecreation/releases/latest');
       return { ok: true, json: async () => github };
     },
     readBlobRelease: async () => blob && ({ tag_name: mirrorTag, assets: blob }),
@@ -365,7 +365,7 @@ test('the latest release skips mirror-only ZIPs unless manifest, bytes, tag and 
 
 test('both macOS installers can be discovered from storage without a GitHub download', async () => {
   for (const arch of ['arm64', 'x64']) {
-    const name = `The-Melody-of-Oblivion-Remake-macOS-${arch}.zip`;
+    const name = `MelodyLauncherRecreation-macOS-${arch}.zip`;
     const options = { name, wrapper: false, useSignature: true };
     const blob = { ...blobArchive, name, browser_download_url: blobArchive.browser_download_url.replace(archiveName, name) };
     const storage = { ...r2Archive, name, object_storage_download_url: r2Archive.object_storage_download_url.replace(archiveName, name) };

@@ -129,7 +129,7 @@ function selectedDownloadAsset() {
     || latestRelease.draft === true || latestRelease.prerelease === true
     || !Array.isArray(latestRelease.assets)) return null;
   const target = downloadPlatform.value;
-  const baseName = `The-Melody-of-Oblivion-Remake-${target}`;
+  const baseName = `MelodyLauncherRecreation-${target}`;
   const archive = latestRelease.assets.find(item => item?.name === `${baseName}.zip`);
   if (archive) return archive;
   const legacyExtension = target.startsWith("Windows-") ? ".exe"
@@ -184,7 +184,7 @@ function updateDownloadLink() {
     : storageOnly ? null : asset;
   if (githubAsset) {
     const githubType = githubAsset.name.endsWith(".zip") ? "ZIP" : githubAsset.name.split(".").pop();
-    downloadAlternative.href = `https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/releases/download/${encodeURIComponent(latestRelease.tag_name)}/${encodeURIComponent(githubAsset.name)}`;
+    downloadAlternative.href = `https://github.com/leiming2333/MelodyLauncherRecreation/releases/download/${encodeURIComponent(latestRelease.tag_name)}/${encodeURIComponent(githubAsset.name)}`;
     downloadAlternative.download = githubAsset.name;
     downloadAlternative.textContent = english ? `Download ${githubType} from GitHub` : `从 GitHub 下载 ${githubType}`;
   } else {

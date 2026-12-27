@@ -140,7 +140,7 @@ test('Windows signature verification rejects invalid status and thumbprint misma
 
 test('macOS signature verification runs codesign, spctl and stapler with matching TeamIdentifier', async () => {
   const calls = [];
-  const artifact = '/tmp/package/Melody of Oblivion Launcher.app';
+  const artifact = '/tmp/package/MelodyLauncherRecreation.app';
   const report = await verifyPlatformSignature({
     platform: 'darwin',
     artifactPaths: [artifact],
@@ -148,7 +148,7 @@ test('macOS signature verification runs codesign, spctl and stapler with matchin
     runCommand: async (command, args) => {
       calls.push({ command, args });
       if (command === 'codesign' && args.includes('-dv')) {
-        return { stdout: '', stderr: `Identifier=com.melodyofoblivion.launcher\nTeamIdentifier=TEAM123\nAuthority=Developer ID Application: Example (TEAM123)\n` };
+        return { stdout: '', stderr: `Identifier=com.melodymanrecreation.launcher\nTeamIdentifier=TEAM123\nAuthority=Developer ID Application: Example (TEAM123)\n` };
       }
       if (command === 'spctl') return { stdout: `${artifact}: accepted\n`, stderr: '' };
       if (command === 'xcrun') return { stdout: 'The validate action worked!\n', stderr: '' };

@@ -28,11 +28,11 @@ npm run dev
 
 ## 提交 Issue
 
-使用 [错误报告](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/issues/new?template=bug_report.yml) 或 [功能建议](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/issues/new?template=feature_request.yml) 表单。报告错误时附上版本、系统与架构、复现步骤、预期和实际结果；涉及 Minecraft 或加载器时也注明其版本。
+使用 [错误报告](https://github.com/leiming2333/MelodyLauncherRecreation/issues/new?template=bug_report.yml) 或 [功能建议](https://github.com/leiming2333/MelodyLauncherRecreation/issues/new?template=feature_request.yml) 表单。报告错误时附上版本、系统与架构、复现步骤、预期和实际结果；涉及 Minecraft 或加载器时也注明其版本。
 
 日志和截图分享前，请删除令牌、设备代码、邮箱、用户名、私人路径及服务器地址等敏感内容。不要上传账号数据文件、完整用户目录或未获授权的整合包。
 
-如需报告安全漏洞，请按[安全政策](SECURITY.md)发邮件至 [leiming2333@qq.com](mailto:leiming2333@qq.com)。仓库启用 GitHub 私密漏洞报告后，也可使用[私密漏洞报告入口](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake/security/advisories/new)。如果该入口不可用，请直接发邮件。不要在公开 Issue 中发布漏洞细节或利用代码。
+如需报告安全漏洞，请按[安全政策](SECURITY.md)发邮件至 [leiming2333@qq.com](mailto:leiming2333@qq.com)。仓库启用 GitHub 私密漏洞报告后，也可使用[私密漏洞报告入口](https://github.com/leiming2333/MelodyLauncherRecreation/security/advisories/new)。如果该入口不可用，请直接发邮件。不要在公开 Issue 中发布漏洞细节或利用代码。
 
 ## 提交 Pull Request
 
