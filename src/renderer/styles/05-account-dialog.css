@@ -1,0 +1,459 @@
+.account-list {
+  display: grid;
+  max-height: 104px;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 5px 7px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  background: var(--panel-card-highlight), var(--panel-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.account-row.is-current {
+  border-color: var(--launcher-accent);
+  background: var(--panel-card-highlight), rgba(60, 40, 35, 0.64);
+}
+
+.account-row-avatar {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  background: linear-gradient(180deg, #3d2b29 0 28%, #9f684d 29%);
+  color: rgba(255, 255, 255, 0.82);
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.account-row-avatar.is-alex {
+  background: linear-gradient(180deg, #a4673f 0 30%, #749a77 31%);
+}
+
+.account-row-avatar.has-player-skin {
+  background-color: #9c6346;
+  background-repeat: no-repeat;
+  background-position: -150px -30px, -30px -30px;
+  background-size: 240px 240px, 240px 240px;
+  color: transparent;
+  image-rendering: pixelated;
+}
+
+.account-row-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.account-row-copy strong {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-row-copy small {
+  overflow: hidden;
+  color: var(--panel-muted);
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-row button {
+  height: 23px;
+  padding: 0 6px;
+  cursor: pointer;
+  font-size: 9px;
+}
+
+.account-row button:hover {
+  border-color: rgba(221, 145, 107, 0.7);
+}
+
+.account-row .remove-account-button {
+  color: var(--danger-ink);
+  border-color: var(--danger-border);
+  background: rgba(114, 43, 42, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.account-row .skin-model-button {
+  color: var(--control-ink);
+}
+
+.account-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.account-row-name-input {
+  width: 100%;
+  max-width: 160px;
+  height: 20px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-family: Consolas, monospace;
+}
+
+.account-row-name-input:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.account-empty {
+  margin: 8px 0 0;
+  color: var(--panel-muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.account-empty[hidden] {
+  display: none;
+}
+
+.account-help {
+  margin: 6px 0 0;
+  color: var(--panel-muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.microsoft-account-form {
+  margin-bottom: 12px;
+}
+
+.microsoft-account-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.microsoft-mark {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+}
+
+.microsoft-mark i:nth-child(1) { background: #f25022; }
+.microsoft-mark i:nth-child(2) { background: #7fba00; }
+.microsoft-mark i:nth-child(3) { background: #00a4ef; }
+.microsoft-mark i:nth-child(4) { background: #ffb900; }
+
+.microsoft-account-button > span:nth-child(2) {
+  display: grid;
+  gap: 3px;
+}
+
+.microsoft-account-button strong {
+  font-size: 11px;
+}
+
+.microsoft-account-button small,
+.microsoft-account-button b {
+  color: var(--control-muted);
+  font-size: 9px;
+  font-weight: 400;
+}
+
+.microsoft-account-button b {
+  margin-left: auto;
+}
+
+.microsoft-device-panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  color: var(--panel-muted);
+  background: var(--panel-card-highlight), var(--panel-card);
+  font-size: 10px;
+}
+
+.microsoft-device-panel[hidden] {
+  display: none;
+}
+
+.microsoft-device-code-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.microsoft-device-code-row strong {
+  color: var(--panel-ink);
+  font-family: Consolas, monospace;
+  font-size: 18px;
+  letter-spacing: 0.16em;
+}
+
+.microsoft-device-panel button {
+  width: fit-content;
+  min-height: 26px;
+  padding: 0 10px;
+}
+
+.offline-account-form {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  background: var(--panel-card-highlight), var(--panel-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.account-section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+
+.account-section-title strong {
+  font-size: 11px;
+}
+
+.account-section-title span,
+.offline-account-form > p {
+  color: var(--panel-muted);
+  font-size: 9px;
+}
+
+.offline-account-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px;
+  gap: 7px;
+}
+
+.offline-account-input input,
+.offline-account-input button {
+  height: 30px;
+  border-radius: var(--control-radius);
+  font-size: 10px;
+}
+
+.offline-skin-choice {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  gap: 7px;
+  margin-top: 7px;
+}
+
+.offline-skin-choice > span {
+  color: var(--panel-muted);
+  font-size: 9px;
+}
+
+.offline-skin-choice label {
+  position: relative;
+  cursor: pointer;
+}
+
+.offline-skin-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.offline-skin-choice label span {
+  display: grid;
+  height: 25px;
+  place-items: center;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  color: var(--control-ink);
+  background: var(--control-highlight), var(--control-surface);
+  font-size: 9px;
+  box-shadow: var(--control-shadow);
+}
+
+.offline-skin-choice input:checked + span {
+  border-color: var(--launcher-accent);
+  color: var(--control-ink);
+  background: var(--control-highlight), var(--control-surface);
+  box-shadow: var(--control-shadow), inset 0 -2px 0 var(--launcher-accent);
+  font-weight: 700;
+}
+
+.offline-skin-choice input:focus-visible + span,
+.check-setting input:focus-visible + span {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.offline-skin-choice label:hover span {
+  filter: brightness(1.08);
+}
+
+.offline-account-input input {
+  padding: 0 10px;
+}
+
+.offline-account-input input:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.offline-account-input button {
+  cursor: pointer;
+}
+
+.offline-account-form > p {
+  min-height: 10px;
+  margin: 7px 0 0;
+}
+
+.offline-account-form > p.is-error {
+  color: #e9877f;
+}
+
+.standard-account-methods {
+  margin-top: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  background: var(--panel-card-highlight), var(--panel-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.standard-account-methods .offline-account-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.yggdrasil-account-form {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  background: var(--panel-card-highlight), var(--panel-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.yggdrasil-section-title {
+  display: grid;
+  grid-template-columns: 27px 1fr auto;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.littleskin-mark {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  color: var(--control-ink);
+  background: var(--control-highlight), var(--control-surface);
+  font-family: Consolas, monospace;
+  font-size: 8px;
+  font-weight: 800;
+  box-shadow: var(--control-shadow);
+}
+
+.yggdrasil-title-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yggdrasil-title-copy strong {
+  color: var(--panel-ink);
+  font-size: 10px;
+}
+
+.yggdrasil-title-copy small,
+.yggdrasil-server,
+.yggdrasil-account-form > p {
+  color: var(--panel-muted);
+  font-size: 9px;
+}
+
+.yggdrasil-server {
+  font-family: Consolas, monospace;
+}
+
+.yggdrasil-login-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 90px;
+  gap: 6px;
+}
+
+.yggdrasil-login-grid input,
+.yggdrasil-login-grid select,
+.yggdrasil-login-grid button {
+  min-width: 0;
+  height: 29px;
+  border-radius: var(--control-radius);
+  font-size: 9px;
+}
+
+.yggdrasil-login-grid input,
+.yggdrasil-login-grid select {
+  padding: 0 8px;
+}
+
+.yggdrasil-login-grid input:focus,
+.yggdrasil-login-grid select:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.yggdrasil-login-grid select:not([hidden]) {
+  grid-column: 1 / 3;
+}
+
+.yggdrasil-login-grid button {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.yggdrasil-login-grid button:hover {
+  filter: brightness(1.08);
+}
+
+.yggdrasil-login-grid button:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
+.yggdrasil-account-form > p {
+  min-height: 10px;
+  margin: 7px 0 0;
+}
+
+.yggdrasil-account-form > p.is-error {
+  color: #ef9991;
+}
+
+.account-dialog-actions {
+  margin-top: 12px;
+}
+

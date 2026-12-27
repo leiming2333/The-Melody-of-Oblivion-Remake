@@ -46,8 +46,23 @@ function loadGameProcessKey(source, context) {
     source.indexOf('const reportedRecoveryFiles =')), context);
 }
 
+// 提示与问题对话框已移到 modules/feedback.js；按页面加载同一份源码，
+// 让测试覆盖真实模块而不是 renderer.js 里的函数切片。
+function installFeedback(context) {
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/modules/feedback.js'), 'utf8');
+  vm.runInContext(source, context);
+  const api = context.launcherUiModules.createFeedback({
+    toast: context.toast ?? {},
+    onJavaFix: (majorVersion) => context.downloadJavaAndLaunch?.(majorVersion)
+  });
+  context.showProblem = api.showProblem;
+  context.problemGuidance = api.problemGuidance;
+  context.readableError = api.readableError;
+  context.delay = api.delay;
+  context.showToast ??= api.showToast;
+}
+
 test('问题提示提供重新登录入口、保留错误信息并重置上次展开状态', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
   let shown = 0;
   const nodes = {
     '#problemDialog': { open: false, showModal() { this.open = true; shown++; } },
@@ -57,7 +72,7 @@ test('问题提示提供重新登录入口、保留错误信息并重置上次�
   const context = { document: { querySelector: (selector) => nodes[selector] } };
   installUiBoundaries(context);
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('function readableError('), source.indexOf('function setAccountHint(')), context);
+  installFeedback(context);
   const expired = "Error invoking remote method 'minecraft:launch-version': Error: AADSTS70000: The grant is expired. The user must sign in again.";
   context.showProblem({ message: expired }, '游戏启动失败');
   assert.equal(nodes['#problemTitle'].textContent, '需要重新登录');
@@ -116,14 +131,15 @@ test('offline avatar follows the selected Steve or Alex skin', () => {
   const context = { URL };
   installUiBoundaries(context);
   vm.createContext(context);
+  // 皮肤头像逻辑已移到 modules/account-panel.js；改为加载真实模块（皮肤数据表仍在 renderer.js）。
   vm.runInContext(source.slice(
     source.indexOf('const defaultSkinUrls ='),
     source.indexOf('const selectedGameStorageKey =')
   ), context);
-  vm.runInContext(source.slice(
-    source.indexOf('function normalizedOnlineSkinUrl('),
-    source.indexOf('function rememberSelectedGame(')
-  ), context);
+  const { createAccountPanel } = require('../src/renderer/modules/account-panel');
+  context.applySkinAvatar = createAccountPanel({
+    defaultSkinUrls: vm.runInContext('defaultSkinUrls', context)
+  }).applySkinAvatar;
   const classes = new Set();
   const avatar = {
     style: {},
@@ -527,8 +543,9 @@ test('a game crash displays the saved diagnostic log while normal exit stays non
   installUiBoundaries(context);
   vm.createContext(context);
   loadGameProcessKey(source, context);
-  vm.runInContext(source.slice(source.indexOf('function updateLaunchButtonState()'),
-    source.indexOf('let modpackUiModule;')), context);
+  // 启动按钮状态与游戏进程回报已移到 modules/launch-status-ui.js；按真实模块加载。
+  const { createLaunchStatusUi } = require('../src/renderer/modules/launch-status-ui');
+  context.updateLaunchButtonState = createLaunchStatusUi({ ...context, state: context }).updateLaunchButtonState;
   receive({ phase: 'running', targetId: 'game', logPath: '/logs/game.log' });
   assert.equal(context.launchButton.disabled, true);
   receive({ phase: 'exited', targetId: 'game', code: 1, logPath: '/logs/game.log' });
@@ -1593,8 +1610,9 @@ test('launch hint previews Java readiness for the selected version', () => {
   installUiBoundaries(context);
   vm.createContext(context);
   loadGameProcessKey(source, context);
-  vm.runInContext(source.slice(source.indexOf('function updateLaunchButtonState()'),
-    source.indexOf('let modpackUiModule;')), context);
+  // 启动按钮状态已移到 modules/launch-status-ui.js；按真实模块加载。
+  const { createLaunchStatusUi } = require('../src/renderer/modules/launch-status-ui');
+  context.updateLaunchButtonState = createLaunchStatusUi({ ...context, state: context }).updateLaunchButtonState;
 
   context.javaReadiness = { status: 'ready', majorVersion: 21 };
   context.updateLaunchButtonState();
@@ -1662,7 +1680,6 @@ test('java readiness stays quiet until the environment detection has settled', (
 });
 
 test('problem dialog offers a one-click Java fix wired to the download flow', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8');
   const fixCalls = [];
   const nodes = {
     '#problemDialog': { open: false, showModal() { this.open = true; }, close() { this.open = false; } },
@@ -1677,8 +1694,7 @@ test('problem dialog offers a one-click Java fix wired to the download flow', ()
   };
   installUiBoundaries(context);
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('function readableError('),
-    source.indexOf('function setAccountHint(')), context);
+  installFeedback(context);
 
   context.showProblem(new Error('该游戏版本需要 Java 21，请在设置的 Java 环境旁下载对应运行环境'),
     '游戏启动失败', { javaFix: 21 });

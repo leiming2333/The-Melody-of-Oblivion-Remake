@@ -1,0 +1,183 @@
+/* Dialog controls share the home screen's ivory surface and warm focus ring. */
+dialog :where(button, input[type="text"], input[type="search"], input[type="password"], select),
+.startup-actions button {
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  outline: none;
+  color: var(--control-ink);
+  color-scheme: light;
+  background: var(--control-highlight), var(--control-surface);
+  box-shadow: var(--control-shadow);
+  transition: filter 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+dialog button {
+  cursor: pointer;
+}
+
+dialog input[type="checkbox"],
+dialog input[type="radio"] {
+  accent-color: var(--launcher-accent);
+  color-scheme: light;
+}
+
+dialog button:hover:not(:disabled),
+.startup-actions button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+dialog :where(input[type="text"], input[type="search"], input[type="password"])::placeholder {
+  color: var(--control-muted);
+  opacity: 1;
+}
+
+dialog :where(button, input, select, summary, a):focus-visible,
+.launch-button:focus-visible,
+.utility-button:focus-visible,
+.startup-actions button:focus-visible,
+.startup-error summary:focus-visible,
+.text-button:focus-visible,
+.account-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+dialog :where(button, input, select):disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+  filter: saturate(0.5);
+}
+
+dialog :where(select) option,
+dialog :where(select) optgroup {
+  color: var(--control-ink);
+  background: var(--control-surface-start);
+}
+
+.settings-dialog,
+.account-dialog,
+.version-dialog,
+.problem-dialog,
+.rename-dialog {
+  width: min(520px, calc(100vw - 48px));
+  max-height: calc(100vh - 40px);
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  overflow: hidden;
+  color: var(--panel-ink);
+  background:
+    var(--panel-scene-shade),
+    var(--launcher-dialog-scene) center / cover;
+  box-shadow: var(--panel-shadow), 0 22px 58px rgba(0, 0, 0, 0.42);
+  -webkit-app-region: no-drag;
+}
+
+:is(.settings-dialog, .account-dialog, .version-dialog) {
+  height: 100vh;
+  max-height: 100vh;
+}
+
+.version-dialog {
+  width: min(610px, calc(100vw - 48px));
+}
+
+.account-dialog {
+  width: min(510px, calc(100vw - 48px));
+}
+
+.settings-dialog::backdrop,
+.account-dialog::backdrop,
+.version-dialog::backdrop,
+.problem-dialog::backdrop,
+.rename-dialog::backdrop {
+  border-radius: var(--launcher-corner-radius);
+  background: rgba(8, 6, 7, 0.48);
+  clip-path: inset(0 round var(--launcher-corner-radius));
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+
+.settings-dialog form,
+.account-dialog form,
+.version-dialog form,
+.problem-dialog form,
+.rename-dialog form {
+  max-height: calc(100vh - 42px);
+  padding: 22px 24px 20px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: rgba(221, 145, 107, 0.5) transparent;
+  scrollbar-width: thin;
+}
+
+:is(.settings-dialog, .account-dialog, .version-dialog) > form {
+  height: 100%;
+  max-height: none;
+}
+
+dialog ::-webkit-scrollbar {
+  width: 6px;
+}
+
+dialog ::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(221, 145, 107, 0.48);
+}
+
+.version-dialog form {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px 14px;
+  overflow: hidden;
+}
+
+.version-dialog-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+
+.version-dialog-body > :not(.version-catalog-cards) {
+  flex-shrink: 0;
+}
+
+.version-dialog .dialog-header,
+.version-dialog-actions {
+  flex-shrink: 0;
+}
+
+.account-dialog form {
+  padding-bottom: 18px;
+}
+
+.dialog-header,
+.setting-heading,
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialog-header {
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.version-dialog-header {
+  gap: 14px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+}
+
+.account-dialog-header {
+  margin-bottom: 15px;
+}
+

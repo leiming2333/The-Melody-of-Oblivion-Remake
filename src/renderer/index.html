@@ -6,6 +6,14 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://textures.minecraft.net https://littleskin.cn https://*.littleskin.cn" />
     <title>忘却的旋律启动器</title>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles/02-window-and-scene.css" />
+    <link rel="stylesheet" href="styles/03-home-and-launch.css" />
+    <link rel="stylesheet" href="styles/04-dialog-shell.css" />
+    <link rel="stylesheet" href="styles/05-account-dialog.css" />
+    <link rel="stylesheet" href="styles/06-version-dialog.css" />
+    <link rel="stylesheet" href="styles/07-settings-dialog.css" />
+    <link rel="stylesheet" href="styles/08-dialog-actions-and-messages.css" />
+    <link rel="stylesheet" href="styles/09-overlays-and-motion.css" />
   </head>
   <body>
     <div class="launcher-app is-preparing">
@@ -558,8 +566,14 @@
       </div>
     </div>
     <script src="modules/module-controller.js" defer></script>
+    <script src="modules/feedback.js" defer></script>
     <script src="modules/download-ui.js" defer></script>
     <script src="modules/version-catalog-ui.js" defer></script>
+    <script src="modules/version-preview-data.js" defer></script>
+    <script src="modules/account-panel.js" defer></script>
+    <script src="modules/settings-panel.js" defer></script>
+    <script src="modules/launch-status-ui.js" defer></script>
+    <script src="modules/mod-import-ui.js" defer></script>
     <script src="renderer.js" defer></script>
   </body>
 </html>
