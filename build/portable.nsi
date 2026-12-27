@@ -18,6 +18,8 @@ Var ProcessId
 Var RuntimeGate
 Var RuntimeLease
 Var FailureSmokeTest
+Var FailureLog
+Var FailureStage
 Var /GLOBAL packageArch
 
 Function .onInit
@@ -68,6 +70,7 @@ Section
   ${andIf} $0 != 128
     System::Call 'kernel32::CloseHandle(p $RuntimeGate)'
     StrCpy $RuntimeGate 0
+    StrCpy $FailureStage "gate-wait-$0"
     Goto failed
   ${endif}
 
@@ -103,6 +106,7 @@ Section
     ${if} $0 != 0
     ${andIf} $0 != 128
       System::Call 'kernel32::CloseHandle(p $CacheMutex)'
+      StrCpy $FailureStage "cache-wait-$0"
       Goto failed
     ${endif}
     Call CheckCache
@@ -181,10 +185,26 @@ Section
     SetOutPath "$EXEDIR"
     System::Call 'kernel32::ReleaseMutex(p $CacheMutex)'
     System::Call 'kernel32::CloseHandle(p $CacheMutex)'
+    StrCpy $FailureStage "extraction-failed"
   failed:
-    StrCmp $RuntimeGate 0 +3
+    StrCmp $RuntimeGate 0 release_gate_skipped
     System::Call 'kernel32::ReleaseMutex(p $RuntimeGate)'
     System::Call 'kernel32::CloseHandle(p $RuntimeGate)'
+    release_gate_skipped:
+    ; A failed run used to be opaque: the harness only saw an exit code. Record
+    ; which stage gave up so the next occurrence is diagnosable from CI alone.
+    StrCmp $FailureStage "" 0 +2
+    StrCpy $FailureStage "unspecified"
+    StrCpy $FailureLog "$EXEDIR\Melody\portable-failure.log"
+    ClearErrors
+    FileOpen $0 "$FailureLog" w
+    IfErrors failure_log_written
+      FileWrite $0 "stage=$FailureStage$\r$\n"
+      FileWrite $0 "cacheKey=$CacheKey$\r$\n"
+      FileWrite $0 "cacheReady=$CacheReady$\r$\n"
+      FileWrite $0 "packageArch=$packageArch$\r$\n"
+      FileClose $0
+    failure_log_written:
     ; The launcher always runs silent (SetSilent in .onInit), so nobody is
     ; guaranteed to dismiss a modal dialog. An unattended run (the packaged
     ; smoke passes --smoke-test) must fail fast with a nonzero exit code
