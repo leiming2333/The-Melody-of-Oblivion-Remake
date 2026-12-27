@@ -50,7 +50,9 @@ runs:
       # launcher correctly falls back to basic_text, and the acceptance refuses
       # that package. The runner has no session bus for this step (libsecret then
       # logs "Could not parse server address"), so start one and unlock the
-      # keyring on it before the launcher runs.
+      # keyring on it before the launcher runs. The backend is chosen from the
+      # desktop environment, so both runs get --password-store=gnome-libsecret
+      # instead of relying on an unset XDG_CURRENT_DESKTOP.
       run: |
         set -euo pipefail
         sudo apt-get update -qq
@@ -64,6 +66,8 @@ runs:
         printf 'melody-smoke\n' | gnome-keyring-daemon --unlock --components=secrets --daemonize
         gnome-keyring-daemon --start --components=secrets --daemonize
         echo "secret service daemons: $(pgrep -fc gnome-keyring || echo 0)"
+        # Keep the same secret store for both applications in the upgrade path.
+        export ELECTRON_PASSWORD_STORE=gnome-libsecret XDG_CURRENT_DESKTOP=GNOME
         artifact=$(realpath "$SMOKE_ARTIFACT")
         version=$(node -p 'require("./package.json").version')
         chmod +x "$artifact"
@@ -71,7 +75,7 @@ runs:
         (cd package-smoke && "$artifact" --appimage-extract >/dev/null)
         xvfb-run -a node scripts/verify-packaged.cjs --expected-arch "$SMOKE_ARCH" \
           --expected-version "$version" --report "package-reports/smoke-$SMOKE_TARGET.json" \
-          --artifact "$artifact" package-smoke/squashfs-root/AppRun --no-sandbox
+          --artifact "$artifact" package-smoke/squashfs-root/AppRun --no-sandbox --password-store=gnome-libsecret
         previous="release/upgrade-fixtures/$SMOKE_TARGET/$(basename "$artifact")"
         xvfb-run -a node scripts/verify-upgrade.cjs --target "$SMOKE_TARGET" --artifact "$artifact" \
           --previous-artifact "$previous" --report "package-reports/upgrade-$SMOKE_TARGET.json"
