@@ -5,6 +5,13 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { ModuleProcess, terminateTree } = require('../src/main/module-process');
 
+// The bounded-wait behaviour under test only exists on the Windows path: every
+// other platform kills the process group synchronously in terminateTree and
+// never waits on a helper process. Asserting the Windows shape elsewhere would
+// fail on Linux CI for a reason that is not a defect, so those cases are skipped
+// where the branch cannot be reached.
+const taskkillPathOnly = process.platform === 'win32' ? {} : { skip: 'taskkill path is Windows-only' };
+
 // terminateTree only shells out to taskkill on Windows, so the stall scenarios
 // are simulated by handing the unit a stand-in "terminateTree" bound to an
 // injected timeout and kill function. ModuleProcess forwards the same options,
@@ -44,7 +51,7 @@ function stallHarness({ timeoutMs = 50 } = {}) {
   return { module, kills, state, terminated, isClosed: () => closed };
 }
 
-test('a stalled tree killer cannot block disposal forever', { timeout: 15_000 }, async (t) => {
+test('a stalled tree killer cannot block disposal forever', { timeout: 15_000, ...taskkillPathOnly }, async (t) => {
   const { module, kills, state, terminated, isClosed } = stallHarness();
   t.after(async () => { await module.dispose(); });
 
@@ -64,7 +71,7 @@ test('a stalled tree killer cannot block disposal forever', { timeout: 15_000 },
   assert.equal(isClosed(), true, 'the worker finished once the bounded kill returned');
 });
 
-test('a stalled killer releases only after its own timeout', { timeout: 15_000 }, async () => {
+test('a stalled killer releases only after its own timeout', { timeout: 15_000, ...taskkillPathOnly }, async () => {
   const { module, kills } = stallHarness({ timeoutMs: 120 });
   const started = Date.now();
   await module.dispose();
@@ -73,7 +80,7 @@ test('a stalled killer releases only after its own timeout', { timeout: 15_000 }
   assert.deepEqual(kills, [4242]);
 });
 
-test('a fast killer that answers immediately disposes without waiting for the timeout', { timeout: 15_000 }, async () => {
+test('a fast killer that answers immediately disposes without waiting for the timeout', { timeout: 15_000, ...taskkillPathOnly }, async () => {
   const { module, kills, state } = stallHarness({ timeoutMs: 5000 });
   // Real terminateTree, but the fallback kill settles synchronously: this is
   // the "taskkill answered at once" shape, which must not burn the timeout.
@@ -99,7 +106,7 @@ test('terminateTree always resolves and never rejects for a real target', async 
   assert.equal(result, undefined);
 });
 
-test('terminateTree resolves from a timer when the spawned killer hangs', { timeout: 15_000 }, () => {
+test('terminateTree resolves from a timer when the spawned killer hangs', { timeout: 15_000, ...taskkillPathOnly }, () => {
   // exercises the internal settle() path with a staller that never emits close
   const hang = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
   return new Promise((resolve, reject) => {

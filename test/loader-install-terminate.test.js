@@ -4,6 +4,12 @@ const { EventEmitter } = require('node:events');
 const { LoaderInstallProcess } = require('../src/main/minecraft/loader-install-process');
 const { terminateTree, DEFAULT_TASKKILL_TIMEOUT_MS } = require('../src/main/terminate-tree');
 
+// The bounded wait only exists on the Windows path. Elsewhere terminateTree
+// signals the whole process group synchronously and never calls the injected
+// fallback, so asserting the Windows shape there would fail for a reason that is
+// not a defect. Skipping keeps the suite honest on Linux CI.
+const taskkillPathOnly = process.platform === 'win32' ? {} : { skip: 'taskkill path is Windows-only' };
+
 // A worker whose 'close' never fires stands in for a stalled taskkill: the
 // installation stays live until dispose() aborts it, and only the bounded tree
 // kill can bring the wait to an end. terminateTimeoutMs and killProcess are the
@@ -30,7 +36,7 @@ function liveState(installer, pid, { connected = false } = {}) {
   return { state, release };
 }
 
-test('a stalled tree killer cannot keep loader installation disposal pending', { timeout: 15_000 }, async () => {
+test('a stalled tree killer cannot keep loader installation disposal pending', { timeout: 15_000, ...taskkillPathOnly }, async () => {
   const { installer, kills } = stallHarness({ timeoutMs: 100 });
   const { release } = liveState(installer, 4242);
 
@@ -68,7 +74,7 @@ test('dispose() keeps waiting until the installation releases, then resolves', {
   assert.equal(disposed, true);
 });
 
-test('the tree kill is not awaited past its bound when taskkill is refused', { timeout: 15_000 }, async () => {
+test('the tree kill is not awaited past its bound when taskkill is refused', { timeout: 15_000, ...taskkillPathOnly }, async () => {
   const { installer, kills } = stallHarness({ timeoutMs: 50 });
   // A pid nothing can kill: the bound still settles the promise, and the
   // injected fallback kill is what runs instead of the real signal.
