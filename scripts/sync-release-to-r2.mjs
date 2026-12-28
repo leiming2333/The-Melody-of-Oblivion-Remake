@@ -231,13 +231,13 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
   }
   let patchCount = 0;
   if (patchManifest) {
+    // Patches stay in object storage only. The updater addresses them by its own
+    // fixed origin (`patches/<tag>/<name>`), so publishing them in latest.json
+    // would only expose them on the public site without any client depending on it.
     for (const patch of patchManifest.patches) {
       patchCount += 1;
       await uploadVerified(`patches/${tag}/${patch.name}`,
         await readFile(path.join(assetDirectory, patch.name)), patch, 'application/octet-stream');
-      if (signatures.length) assets.push({ name: patch.name, size: patch.size,
-        digest: `sha256:${patch.sha256}`, browser_download_url: objectUrl(config, `patches/${tag}/${patch.name}`),
-        ...githubDownload(patch.name) });
     }
     const patchManifestPath = path.join(assetDirectory, PATCH_MANIFEST_NAME);
     const patchManifestBytes = await readFile(patchManifestPath);
@@ -245,14 +245,15 @@ export async function syncReleaseToR2(assetDirectory, tag, metadataPath, {
       { name: PATCH_MANIFEST_NAME, size: patchManifestBytes.length,
         sha256: createHash('sha256').update(patchManifestBytes).digest('hex') },
       'application/json; charset=utf-8');
-    if (signatures.length) assets.push({ name: PATCH_MANIFEST_NAME, size: patchManifestBytes.length,
-      digest: `sha256:${createHash('sha256').update(patchManifestBytes).digest('hex')}`,
-      browser_download_url: objectUrl(config, `patches/${tag}/${PATCH_MANIFEST_NAME}`),
-      ...githubDownload(PATCH_MANIFEST_NAME) });
   }
   const publishedNames = new Set(assets.map(item => item.name));
+  // Patch-side files live under `patches/<tag>/`; their signatures still live under
+  // `releases/<tag>/`, so only package signatures spill a signed body into releases/.
+  const patchSideNames = new Set(patchManifest
+    ? [PATCH_MANIFEST_NAME, ...patchManifest.patches.map(patch => patch.name)] : []);
   const signatureFiles = signatures.flatMap(item => [item,
-    ...(publishedNames.has(item.signedFile.name) ? [] : [item.signedFile])]);
+    ...(publishedNames.has(item.signedFile.name) || patchSideNames.has(item.signedFile.name)
+      ? [] : [item.signedFile])]);
   for (const item of signatureFiles) {
     const pathname = `releases/${tag}/${item.name}`;
     await uploadVerified(pathname, await readFile(item.file), item, 'application/json; charset=utf-8');

@@ -248,6 +248,27 @@ test('R2 synchronization mirrors verified patch files and the patch manifest', a
     `${PUBLIC_BASE}/patches/${TAG}/patch-manifest.json`));
 });
 
+test('R2 latest metadata keeps patches out of the public asset list', async t => {
+  const fixtureData = await fixture(t, { patches: true });
+  const r2 = mockR2();
+  const { syncReleaseToR2 } = await import('../scripts/sync-release-to-r2.mjs');
+  const result = await syncReleaseToR2(fixtureData.root, TAG, fixtureData.metadataPath, {
+    trustedKeys: [], env: env(), fetchImpl: r2.fetchImpl, now: () => new Date('2026-11-09T00:00:00.000Z')
+  });
+  const patchName = 'patch-v1.9.1-to-v1.9.2-windows-x64.patch';
+  const latest = JSON.parse(r2.objects.get('releases/latest.json'));
+  const names = latest.assets.map(asset => asset.name);
+  assert.deepEqual(names.sort(), targets.map(target => target.filename).sort());
+  assert.deepEqual(result.assets.map(asset => asset.name).sort(), targets.map(target => target.filename).sort());
+  for (const hidden of [patchName, 'patch-manifest.json']) {
+    assert.equal(names.includes(hidden), false, `${hidden} must not be published in latest metadata`);
+  }
+  // The patch bodies are still mirrored and publicly verifiable under the patch prefix.
+  assert.equal(r2.objects.has(`patches/${TAG}/${patchName}`), true);
+  assert.equal(r2.objects.has(`patches/${TAG}/patch-manifest.json`), true);
+  assert.equal(r2.objects.has(`releases/${TAG}/${patchName}`), false);
+});
+
 test('R2 synchronization refuses a changed immutable object without overwriting it', async t => {
   const fixtureData = await fixture(t);
   const r2 = mockR2();

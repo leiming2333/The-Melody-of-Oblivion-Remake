@@ -9,7 +9,7 @@ Cloudflare R2 保留公共启动器更新包、官网下载 ZIP 和发布清单�
 - 同步覆盖发布清单列出的平台。Windows 和 Linux 同步原始更新包与官网下载 ZIP。macOS 安装和自动更新共用对象存储里的原生 ZIP。
 - 对象按 `releases/<tag>/<官方文件名>` 保存。新对象须经公开地址回读，匹配已发布清单中的大小与 SHA-256。复用已有 R2 对象时，也核对源站文件。更新包与 ZIP 全部通过后才更新 `releases/latest.json`。
 - R2 对 gzip 响应返回弱 ETag，而 `If-Match` 使用强比较；更新 latest 时显式请求 `Accept-Encoding: identity` 以取得强 ETag 并做条件写入。并发冲突会重试，连续失败不会覆盖旧 latest。
-- 增量补丁从完整 Actions 产物同步。R2 将补丁和清单保存在 `patches/<tag>/`，签名保存在 `releases/<tag>/`。补丁通过回读校验后才更新 latest。启动器优先读取 R2，历史版本可回退到 GitHub 上的补丁。
+- 增量补丁从完整 Actions 产物同步。R2 将补丁和清单保存在 `patches/<tag>/`，签名保存在 `releases/<tag>/`。补丁通过回读校验后才更新 latest；补丁与清单不写入 `releases/latest.json` 的资产列表，该文件只列出安装包与签名。启动器优先读取 R2，历史版本可回退到 GitHub 上的补丁。
 - 已存在的同版本发布清单必须一致；已存在的安装包须验证一致后复用。补齐同版本其他平台不更改已公开 GitHub Release。
 - 保留历史版本需要相应存储空间，下载产生对象存储传输用量。扩容与删除历史文件应单独决定。
 

@@ -171,6 +171,22 @@ test('missing or forged patch signatures fall back to the separately signed full
   }
 });
 
+test('delta patches resolve through mirrored signatures when latest metadata omits them', async t => {
+  const f = await fixture(t, { delta: true });
+  // R2 synchronization mirrors patch bodies under patches/<tag>/ and keeps them out of
+  // releases/latest.json; their signatures still live under releases/<tag>/.
+  f.release.assets = f.release.assets
+    .filter(asset => asset.name !== 'patch-manifest.json' && asset.name !== patchName)
+    .map(asset => ({ ...asset, object_storage_verified: true,
+      object_storage_download_url: `https://downloads.melodyoblivion.xyz/releases/${tag}/${asset.name}` }));
+  assert.equal((await f.manager.check()).status, 'downloaded');
+  assert.deepEqual(f.calls.downloads, [`https://downloads.melodyoblivion.xyz/patches/${tag}/${patchName}`]);
+  assert.ok(f.calls.fetches.includes(`https://downloads.melodyoblivion.xyz/releases/${tag}/patch-manifest.json.sig`));
+  assert.ok(f.calls.fetches.includes(`https://downloads.melodyoblivion.xyz/releases/${tag}/${patchName}.sig`));
+  await f.manager.install();
+  assert.deepEqual(await fs.readFile(f.target), f.next);
+});
+
 test('verified R2 signature sidecars keep signed updates available when GitHub signature downloads fail', async t => {
   const f = await fixture(t);
   const signature = f.release.assets.find(asset => asset.name.endsWith('.sig'));

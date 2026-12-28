@@ -84,6 +84,10 @@ export async function syncRelease(assetDirectory, tag, metadataPath, {
     existing.set(item.name, blob);
   }
   const assets = [];
+  // Patch-side objects are mirrored for the updater's fixed origin but kept out of the
+  // public release list: no client reads them from latest.json.
+  const patchSideNames = new Set(patchManifest
+    ? ['patch-manifest.json', ...patchManifest.patches.map(patch => patch.name)] : []);
   for (const item of mirrorItems) {
     let blob = existing.get(item.name);
     if (!blob) {
@@ -95,6 +99,7 @@ export async function syncRelease(assetDirectory, tag, metadataPath, {
       });
       await verifyBlob(blob, item);
     }
+    if (patchSideNames.has(item.name)) continue;
     assets.push({ name: item.name, size: item.size,
       ...(item.target ? { platform: `${{ win32: 'Windows', linux: 'Linux', darwin: 'macOS' }[item.target.platform]}-${item.target.arch}` } : {}),
       digest: `sha256:${item.sha256}`, browser_download_url: blob.url,
