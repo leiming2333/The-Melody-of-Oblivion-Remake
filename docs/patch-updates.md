@@ -48,6 +48,8 @@
 
 存在 R2 配置时，补丁和清单同时进入 GitHub Release 与 R2：R2 路径为 `patches/<tag>/<补丁名>` 和 `patches/<tag>/patch-manifest.json`。启动器优先请求 R2 补丁清单和补丁；R2 未配置、缺失、校验失败或不可达时回退 GitHub 与 GitHub 镜像。完整包仍在 `releases/<tag>/`，两套路径互不影响。补丁体积通常只有完整包的几个百分点。
 
+补丁和清单的正文只落在 `patches/<tag>/`，不进入 `releases/latest.json` 的资产列表：该文件只描述网站上可下载的安装包与签名，资产条目与实际发行文件保持一致。启动器按固定来源拼接 `patches/<tag>/` 地址，再用 `releases/<tag>/<文件名>.sig` 发现并校验清单与补丁；镜像不可用时会直接退回完整包，不会因为 latest 里缺少补丁条目而误判发布异常。
+
 ## 验收与排错
 
 ```powershell

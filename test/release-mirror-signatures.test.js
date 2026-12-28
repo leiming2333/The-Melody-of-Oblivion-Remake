@@ -142,10 +142,16 @@ for (const provider of ['r2', 'blob']) {
     }
     const manager = new UpdateManager({ trustedKeys: f.trustedKeys, fetchImpl: mirror.fetchImpl });
     manager.release = release;
-    for (const name of [f.assets[0].name, archives[0].name, 'patch-manifest.json', f.patch.name]) {
+    for (const name of [f.assets[0].name, archives[0].name]) {
       const asset = release.assets.find(item => item.name === name);
       assert.ok(asset, name);
       assert.equal(await manager.expectedSha256For(asset), digest(await fs.readFile(path.join(f.directory, name))));
+    }
+    // Patch objects are mirrored for verification but never advertised in latest.json.
+    for (const name of ['patch-manifest.json', f.patch.name]) {
+      assert.equal(release.assets.some(item => item.name === name), false, `${name} must stay out of the public list`);
+      const mirrored = provider === 'r2' ? `patches/${tag}/${name}` : `releases/${tag}/${name}`;
+      assert.ok(mirror.objects.has(mirrored), `${name} must still be mirrored`);
     }
     const writesBeforeRetry = mirror.writes.length;
     await sync(provider, f, mirror);
