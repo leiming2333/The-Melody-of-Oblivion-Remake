@@ -257,11 +257,11 @@ test('download HTML includes the verification gate and does not publish a direct
     'https://pan.baidu.com/s/1pAByt1vcw5RZunwp8ctEkw?pwd=2333'
   ]) assert.ok(html.includes(url));
   for (const url of [
-    'https://wwayi.lanzoum.com/i5SaV4i26x5e',
     'https://wwayi.lanzouu.com/iNr5N4l9euxc',
     'https://wwayi.lanzouu.com/ia4CF4l9eu9i'
   ]) assert.ok(html.includes(url));
-  assert.equal((html.match(/<code>2333<\/code>/g) ?? []).length, 4);
+  assert.doesNotMatch(html, /wwayi\.lanzoum\.com/);
+  assert.equal((html.match(/<code>2333<\/code>/g) ?? []).length, 3);
 });
 
 test('a verified click completes real parallel Range reads and saves only the checked Blob', async () => {
