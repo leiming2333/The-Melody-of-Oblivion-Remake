@@ -248,18 +248,18 @@ test('download HTML includes the verification gate and does not publish a direct
   for (const target of targets) assert.ok(html.includes(`value="${target}"`));
   for (const url of [
     'https://pan.baidu.com/s/1bTGf-K73QRb89r8oAu2xvg?pwd=2333',
-    'https://pan.baidu.com/s/1-xcpl0vBL-Cu3ZVKVvX0Ow?pwd=2333',
-    'https://pan.baidu.com/s/10a17KMl7gIyhSw1ICprO4A?pwd=2333',
-    'https://pan.baidu.com/s/1LO2qLy5sZp3G7GOb-z6VhA?pwd=2333',
-    'https://pan.baidu.com/s/1tKuxa3Qt0y-X57a5-ikASg?pwd=2333',
-    'https://pan.baidu.com/s/1Hdpm-3QT0in1Zu5fZUA7iw?pwd=2333',
-    'https://pan.baidu.com/s/1gEErtV2DCoH6CMQ-jcaLTg?pwd=2333',
-    'https://pan.baidu.com/s/1mOj36qziBie0YMLlD0ZbHw?pwd=2333'
+    'https://pan.baidu.com/s/1sKKB9UyXA-EpwqDxs0jNMw?pwd=2333',
+    'https://pan.baidu.com/s/1wCo3R-Gx0mHaWeNhb8JnDg?pwd=2333',
+    'https://pan.baidu.com/s/1_2kPiaD9ZgNSrFZXH7Qfmw?pwd=2333',
+    'https://pan.baidu.com/s/1hQYFFc35mIULGV-3Bxkxww?pwd=2333',
+    'https://pan.baidu.com/s/1FVc1LMYvTnwj5jryRYV8ig?pwd=2333',
+    'https://pan.baidu.com/s/1APASIM6oeFhjhKK7caPQ5A?pwd=2333',
+    'https://pan.baidu.com/s/1pAByt1vcw5RZunwp8ctEkw?pwd=2333'
   ]) assert.ok(html.includes(url));
   for (const url of [
     'https://wwayi.lanzoum.com/i5SaV4i26x5e',
-    'https://wwayi.lanzoum.com/io2MW4i26xuj',
-    'https://wwayi.lanzoum.com/i8yFp4i26vwj'
+    'https://wwayi.lanzouu.com/iNr5N4l9euxc',
+    'https://wwayi.lanzouu.com/ia4CF4l9eu9i'
   ]) assert.ok(html.includes(url));
   assert.equal((html.match(/<code>2333<\/code>/g) ?? []).length, 4);
 });
