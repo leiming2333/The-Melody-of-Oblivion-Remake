@@ -133,7 +133,11 @@ test('a rejected server response never supplies a usable URL', async () => {
 
 test('the browser rejects unsigned, expired, malformed, or mismatched download permits', async () => {
   const { validatedDownloadAuthorization } = await modulePromise;
-  const valid = authorization();
+  // Pin one clock reading for both building and checking permits: the +3601s
+  // boundary case would otherwise drift across a second tick and validate.
+  const now = Date.now();
+  const currentSeconds = Math.floor(now / 1000);
+  const valid = authorization(expectedUrl, currentSeconds + 900);
   const changed = value => ({ ...valid, ...value });
   for (const value of [
     null, {}, { authorized: true }, { url: expectedUrl },
@@ -148,14 +152,14 @@ test('the browser rejects unsigned, expired, malformed, or mismatched download p
     changed({ url: `${valid.url}&signature=${'s'.repeat(43)}` }),
     changed({ url: valid.url.replace('s'.repeat(43), 'invalid') }),
     changed({ expiresAt: undefined }), changed({ expiresAt: new Date(0).toISOString() }),
-    authorization(expectedUrl, Math.floor(Date.now() / 1000) - 1),
-    authorization(expectedUrl, Math.floor(Date.now() / 1000) + 3601)
+    authorization(expectedUrl, currentSeconds - 1),
+    authorization(expectedUrl, currentSeconds + 3601)
   ]) {
-    assert.throws(() => validatedDownloadAuthorization(value, tag, asset, expectedUrl), {
+    assert.throws(() => validatedDownloadAuthorization(value, tag, asset, expectedUrl, now), {
       code: 'INVALID_AUTHORIZATION'
     });
   }
-  assert.deepEqual(validatedDownloadAuthorization(valid, tag, asset, expectedUrl), valid);
+  assert.deepEqual(validatedDownloadAuthorization(valid, tag, asset, expectedUrl, now), valid);
 });
 
 test('browser base allowlist matches the API, excludes public R2, and supports protected path routes', async () => {
