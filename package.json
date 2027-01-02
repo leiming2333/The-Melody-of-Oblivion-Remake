@@ -102,6 +102,6 @@
   "dependencies": {
     "@vercel/blob": "3.0.1",
     "binpatch": "0.4.2",
-    "iconv-lite": "0.7.3"
+    "iconv-lite": "1.1.0"
   }
 }
